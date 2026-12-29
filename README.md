@@ -9,8 +9,9 @@ This repository is being migrated to a Rust-only application using **eframe 0.31
 The Rust workspace currently includes:
 
 - An eframe-based editing workspace with a dark CatCup theme.
-- Android-native video selection using the system media picker.
+- Android-native video selection using the system media picker. The desktop picker also lists a wide range of containers and video extensions: MP4, M4V, MOV, AVI, MKV, WebM, WMV, FLV, 3GP, MPEG, TS, MTS, MXF, VOB, OGV, and additional formats.
 - Imported media held as local files for the duration of the editing session.
+- Format selection is not a guarantee that every codec can be decoded: device codec availability and the not-yet-connected media decoder determine actual playback compatibility.
 - A multi-lane timeline model with video and audio track rows.
 - Add-to-timeline, clip selection, segment trimming controls, split-at-playhead and delete actions.
 - A Rust desktop entry point for development and UI iteration.
