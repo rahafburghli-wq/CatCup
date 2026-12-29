@@ -1361,6 +1361,8 @@ impl CatCup {
                         ui.label(RichText::new("Free editing tools").size(13.0).strong().color(MUTED));
                         ui.label(RichText::new("Trim · Audio · Text · Effects · Filters · Overlays")
                             .size(11.0).color(MUTED));
+                        ui.add_space(12.0);
+                        ui.label(RichText::new(self.status.as_str()).size(10.0).color(MUTED));
                     });
             });
     }
@@ -1451,7 +1453,7 @@ impl CatCup {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         match self.mobile_tab {
-                            MobileTab::Home => self.draw_mobile_home(ctx),
+                            MobileTab::Home => {},
                             MobileTab::Edit => self.draw_mobile_edit(ui),
                             MobileTab::Audio => self.draw_mobile_audio(ui),
                             MobileTab::Text => self.draw_mobile_text(ui),
