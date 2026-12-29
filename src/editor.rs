@@ -727,6 +727,7 @@ impl CatCup {
     }
 
     fn push_undo_snapshot(&mut self, snapshot: EditorSnapshot) {
+        self.is_dirty = true;
         self.undo_stack.push(snapshot);
         if self.undo_stack.len() > 80 {
             self.undo_stack.remove(0);
@@ -769,21 +770,7 @@ impl CatCup {
     }
 
     fn save_project(&mut self) {
-        let document = ProjectDocument {
-            schema_version: 1,
-            project_name: self.project_name.clone(),
-            media: self.media.iter().map(|asset| ProjectMedia {
-                name: asset.name.clone(),
-                path: asset.path.clone(),
-                duration_ms: asset.duration_ms,
-                kind: asset.kind,
-            }).collect(),
-            clips: self.clips.clone(),
-            tracks: self.tracks.clone(),
-            playhead_ms: self.playhead_ms,
-            zoom: self.zoom,
-            export: self.export.clone(),
-        };
+        let document = self.project_document();
 
         let bytes = match serde_json::to_vec_pretty(&document) {
             Ok(bytes) => bytes,
@@ -940,6 +927,7 @@ impl CatCup {
                         _backing_file: Some(backing_file),
                     });
                     self.selected_media = Some(self.media.len() - 1);
+                    self.is_dirty = true;
                     self.status = match kind {
                         MediaAssetKind::Video => format!("Imported {name}. Press Play to open the decoder and inspect the source."),
                         MediaAssetKind::Audio => format!("Imported audio {name}. Add it to an audio lane to preview it."),
@@ -947,6 +935,8 @@ impl CatCup {
                 }
                 PickerMessage::ProjectSaved(message) => {
                     self.status = message;
+                    self.is_dirty = false;
+                    self.last_autosave = Instant::now();
                 }
                 PickerMessage::PlaybackOpened(result) => match result {
                     Ok((asset_index, player, start_ms, speed, volume, muted)) => {
@@ -980,42 +970,7 @@ impl CatCup {
                     }
                 },
                 PickerMessage::ProjectLoaded(result) => match result {
-                    Ok(document) if document.schema_version == 1 => {
-                        self.project_name = document.project_name;
-                        self.media = document.media.into_iter().map(|asset| ImportedMedia {
-                            name: asset.name,
-                            path: asset.path,
-                            duration_ms: asset.duration_ms,
-                            kind: asset.kind,
-                            _backing_file: None,
-                        }).collect();
-                        let missing = self.media.iter().filter(|asset| !asset.path.exists()).count();
-                        self.clips = document.clips.into_iter()
-                            .filter(|clip| clip.asset_index < self.media.len() && clip.track_index < document.tracks.len())
-                            .collect();
-                        self.tracks = if document.tracks.is_empty() {
-                            vec!["V2".to_owned(), "V1".to_owned(), "A1".to_owned()]
-                        } else {
-                            document.tracks
-                        };
-                        self.playhead_ms = document.playhead_ms;
-                        self.zoom = document.zoom.clamp(0.5, 2.5);
-                        self.export = document.export;
-                        self.selected_media = (!self.media.is_empty()).then_some(0);
-                        self.selected_clip = None;
-                        self.player = None;
-                        self.player_asset_index = None;
-                        self.preview_texture = None;
-                        self.last_preview_pts = None;
-                        self.undo_stack.clear();
-                        self.redo_stack.clear();
-                        self.status = if missing == 0 {
-                            "Project opened. Media paths were restored; check that the source files remain available.".to_owned()
-                        } else {
-                            format!("Project opened, but {missing} source file(s) are missing. Re-import or relink those media files.")
-                        };
-                    }
-                    Ok(_) => self.status = "This CatCup project uses an unsupported project schema.".to_owned(),
+                    Ok(document) => self.restore_project_document(document),
                     Err(error) => self.status = format!("Could not open project: {error}"),
                 },
                 PickerMessage::Failed(error) => {
@@ -1892,7 +1847,18 @@ impl Default for CatCup {
 impl eframe::App for CatCup {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         Self::apply_theme(ctx);
+        let undo_pressed = ctx.input(|input| {
+            input.modifiers.ctrl && input.key_pressed(egui::Key::Z) && !input.modifiers.shift
+        });
+        let redo_pressed = ctx.input(|input| {
+            input.modifiers.ctrl
+                && (input.key_pressed(egui::Key::Y)
+                    || (input.modifiers.shift && input.key_pressed(egui::Key::Z)))
+        });
+        if undo_pressed { self.undo(); }
+        if redo_pressed { self.redo(); }
         self.receive_imports(ctx);
+        self.autosave_if_due();
         self.draw_header(ctx);
         self.draw_export_settings(ctx);
         self.draw_media_panel(ctx);
