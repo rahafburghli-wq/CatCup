@@ -57,6 +57,19 @@ jobs:
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --locked
 
+      - name: Diagnose Android resources
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "Resource tree:"
+          find android-res-clean -maxdepth 4 -type f -print -exec file {} ;
+          mkdir -p "$RUNNER_TEMP/aapt-diagnostic"
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -n1)"
+          echo "Using $AAPT2"
+          "$AAPT2" version
+          "$AAPT2" compile -v -o "$RUNNER_TEMP/aapt-diagnostic/resources" --dir android-res-clean 2>&1 | tee "$RUNNER_TEMP/aapt-diagnostic/output.log"
+          echo "aapt2 exit: ${PIPESTATUS[0]}"
+
       - name: Build optimized CatCup APK
         run: cargo apk2 build --target aarch64-linux-android --lib --release
 
