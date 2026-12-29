@@ -46,7 +46,6 @@ struct ImportedMedia {
     name: String,
     path: PathBuf,
     duration_ms: Option<u64>,
-    #[serde(default)]
     kind: MediaAssetKind,
     _backing_file: Option<LocalFile>,
 }
@@ -484,7 +483,7 @@ impl CatCup {
         }
 
         let frame = self.player.as_ref().and_then(|player| player.current_frame());
-        if let Some(VideoFrame::Cpu { width, height, bgra, pts }) = frame {
+        if let Some(VideoFrame::Bgra { width, height, bgra, pts }) = frame {
             if self.last_preview_pts != Some(pts) && width > 0 && height > 0 {
                 let mut rgba = Vec::with_capacity(bgra.len());
                 for pixel in bgra.chunks_exact(4) {
