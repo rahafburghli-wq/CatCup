@@ -87,7 +87,7 @@ struct EditorSnapshot {
 }
 
 enum PickerMessage {
-    Imported(String, LocalFile),
+    Imported(String, PathBuf, LocalFile),
     ProjectLoaded(Result<ProjectDocument, String>),
     ProjectSaved(String),
     PlaybackOpened(Result<(usize, Player, u64), String>),
@@ -343,6 +343,7 @@ pub struct CatCup {
     undo_stack: Vec<EditorSnapshot>,
     redo_stack: Vec<EditorSnapshot>,
     drag_origin: Option<(usize, u64)>,
+    media_storage_dir: PathBuf,
     player: Option<Player>,
     player_asset_index: Option<usize>,
     preview_texture: Option<egui::TextureHandle>,
@@ -351,6 +352,12 @@ pub struct CatCup {
 
 impl CatCup {
     pub fn new() -> Self {
+        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        Self::with_media_dir(base.join(".catcup").join("media"))
+    }
+
+    pub fn with_media_dir(media_storage_dir: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&media_storage_dir);
         let (import_tx, import_rx) = mpsc::channel();
         Self {
             project_name: "Untitled project".to_owned(),
@@ -370,6 +377,7 @@ impl CatCup {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             drag_origin: None,
+            media_storage_dir,
             player: None,
             player_asset_index: None,
             preview_texture: None,
@@ -603,6 +611,7 @@ impl CatCup {
 
     fn import_video(&mut self) {
         let sender = self.import_tx.clone();
+        let media_storage_dir = self.media_storage_dir.clone();
         let result = FileDialog::new()
             .set_title("Import video into CatCup")
             .add_filter("Video files", VIDEO_EXTENSIONS)
@@ -613,7 +622,15 @@ impl CatCup {
                         .to_owned();
                     match file.into_local_file() {
                         Ok(local_file) => {
-                            let _ = sender.send(PickerMessage::Imported(name, local_file));
+                            let copied_path = copy_media_to_storage(local_file.path(), &media_storage_dir, &name);
+                            match copied_path {
+                                Ok(path) => {
+                                    let _ = sender.send(PickerMessage::Imported(name, path, local_file));
+                                }
+                                Err(error) => {
+                                    let _ = sender.send(PickerMessage::Failed(format!("Could not copy imported media into CatCup storage: {error}")));
+                                }
+                            }
                         }
                         Err(error) => {
                             let _ = sender.send(PickerMessage::Failed(
@@ -642,8 +659,7 @@ impl CatCup {
         while let Ok(message) = self.import_rx.try_recv() {
             received_any = true;
             match message {
-                PickerMessage::Imported(name, backing_file) => {
-                    let path = backing_file.path().to_path_buf();
+                PickerMessage::Imported(name, path, backing_file) => {
                     self.media.push(ImportedMedia {
                         name: name.clone(),
                         path,
@@ -1426,6 +1442,19 @@ impl eframe::App for CatCup {
                 });
             });
     }
+}
+
+fn copy_media_to_storage(source: &std::path::Path, storage_dir: &std::path::Path, original_name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(storage_dir).map_err(|error| error.to_string())?;
+    let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("media");
+    let stem = safe_file_stem(original_name);
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let destination = storage_dir.join(format!("{stem}-{unique}.{extension}"));
+    std::fs::copy(source, &destination).map_err(|error| error.to_string())?;
+    Ok(destination)
 }
 
 fn safe_file_stem(value: &str) -> String {
