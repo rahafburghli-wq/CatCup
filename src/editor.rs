@@ -1525,7 +1525,9 @@ impl CatCup {
             ui.label(RichText::new("Import a video or photo, then tap Add to place it on the timeline.")
                 .size(11.0).color(MUTED));
         }
-    }    fn draw_mobile_media(&mut self, ui: &mut egui::Ui) {
+    }
+
+    fn draw_mobile_media(&mut self, ui: &mut egui::Ui) {
         ui.heading("Add media");
         ui.label(RichText::new("Bring videos, photos and sound into your project.").size(11.0).color(MUTED));
         let button_width = ((ui.available_width() - 16.0) / 3.0).max(80.0);
