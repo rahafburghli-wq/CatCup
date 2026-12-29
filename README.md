@@ -20,17 +20,19 @@ The Rust workspace currently includes:
 
 - An eframe-based editing workspace with a dark CatCup theme.
 - Android-native video selection using the system media picker. The desktop picker also lists a wide range of containers and video extensions: MP4, M4V, MOV, AVI, MKV, WebM, WMV, FLV, 3GP, MPEG, TS, MTS, MXF, VOB, OGV, and additional formats.
-- Imported media copied into CatCup-managed local storage for project reuse.
+- Video and audio media copied into CatCup-managed local storage for project reuse.
+- Separate audio importing for common formats, with clips placed on audio lanes.
 - Actual playback compatibility depends on the container, codec and decoder available to the device; the media engine selects Android MediaCodec when it can and reports unsupported inputs.
 - A multi-lane timeline model with video and audio track rows.
 - An Export Settings panel with 30/60/90/120/240 FPS choices, landscape/portrait/square resolution presets and custom dimensions.
 - Export format choices for MP4, MKV, MOV, WebM, AVI, GIF, and audio-only MP3/WAV.
 - Video/audio codec selection, automatic/hardware/software encoder preference, quality, bitrate, sample rate, channel layout, filename, and audio inclusion controls.
-- Add-to-timeline, clip selection, segment trimming controls, split-at-playhead and delete actions.
+- Add-to-timeline, clip selection, segment trimming controls, split-at-playhead, delete, horizontal/vertical clip movement and 100 ms snapping.
+- Per-clip speed, volume and mute controls, plus preview-side brightness, contrast, saturation, fade-in/fade-out and text overlays.
 - A Rust desktop entry point for development and UI iteration.
 - A cargo-apk2 workflow that builds an Android APK for ARM64.
 
-**The actual multi-clip composition and export/encoding engine are not connected yet.** The media player can preview an individual imported source, but it does not yet composite timeline layers, transitions, keyframes or effects into a completed video. Export settings are configurable in the UI, but Start export remains disabled until a real renderer is integrated. A .catcup project file stores references to the media copied into CatCup's private storage; to move a project to another device, transfer the referenced media files too.
+**The actual multi-clip composition and export/encoding engine are not connected yet.** The media player can preview an individual imported source, and the current color, fade, speed, volume and text controls affect that single-source preview. They are not yet baked into an exported file. The timeline does not yet mix overlapping video/audio clips or render transitions/keyframe animations. Export settings are configurable in the UI, but Start export remains disabled until a real renderer is integrated. A .catcup project file stores references to the media copied into CatCup's private storage; to move a project to another device, transfer the referenced media files too.
 
 ## Technology
 
