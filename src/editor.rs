@@ -1781,7 +1781,7 @@ impl CatCup {
                                             Color32::from_rgb(54, 67, 91)
                                         };
                                         let favorite = self.clips.get(*index).map(|clip| clip.favorite).unwrap_or(false);
-                                        let label = format!("{}{}\\n{}", if favorite { "★ " } else { "" }, name, duration);
+                                        let label = format!("{}{}\n{}", if favorite { "★ " } else { "" }, name, duration);
                                         let response = ui.add_sized([width, 46.0],
                                             egui::Button::new(label).fill(fill).sense(Sense::click_and_drag())
                                         );
@@ -1792,9 +1792,11 @@ impl CatCup {
                                             self.last_preview_pts = None;
                                         }
                                         if response.drag_started() {
-                                            if let Some(clip) = self.clips.get(*index) {
+                                            if let Some((origin_ms, origin_track)) = self.clips.get(*index)
+                                                .map(|clip| (clip.timeline_start_ms, clip.track_index))
+                                            {
                                                 self.push_undo();
-                                                self.drag_origin = Some((*index, clip.timeline_start_ms, clip.track_index));
+                                                self.drag_origin = Some((*index, origin_ms, origin_track));
                                                 self.selected_clip = Some(*index);
                                             }
                                         }
