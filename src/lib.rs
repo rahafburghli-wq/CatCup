@@ -6,6 +6,12 @@ pub use editor::CatCup;
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    // android-activity 0.6.1+ gives ndk-context the Application rather than Activity.
+    // robius-file-picker needs the actual Activity to launch Android's document picker.
+    if let Err(error) = unsafe { robius_android_env::set_activity(app.activity_as_ptr()) } {
+        log::error!("Could not register the Android Activity for file pickers: {error}");
+    }
+
     use android_logger::Config;
     use log::LevelFilter;
 
