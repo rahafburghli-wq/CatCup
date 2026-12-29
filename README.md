@@ -46,12 +46,12 @@ Install the Android NDK, add the ARM64 Android Rust target, and install cargo-ap
 ```bash
 rustup target add aarch64-linux-android
 cargo install cargo-apk2 --locked
-cargo apk2 build --target aarch64-linux-android --lib --release
+cargo apk2 build --target aarch64-linux-android --lib
 ```
 
-The APK is written to `target/release/apk/`.
+This creates a debug-signed APK for device testing. A separately signed release build will require a private release keystore configured through protected CI secrets; do not commit signing keys to the repository.
 
-GitHub Actions builds the Android APK on pushes and pull requests to `main`, and uploads it as a workflow artifact.
+GitHub Actions builds the Android debug APK on pushes and pull requests to `main`, and uploads it as the `CatCup-Android-debug-APK` workflow artifact.
 
 ## Roadmap
 
