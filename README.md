@@ -6,12 +6,22 @@ This repository is being migrated to a Rust-only application using **eframe 0.31
 
 ## Current milestone
 
+The editor now has additional working foundations:
+
+- A Rust-native media playback pipeline via `alhazen-core`, using Android MediaCodec when available on the device and a BGRA frame output for the egui preview.
+- Source duration and dimensions are detected when a preview player opens successfully.
+- Playback and pause controls use the media player instead of being purely visual placeholders.
+- Project save/open uses `.catcup` project documents containing the timeline, track layout, playhead, zoom, media references and export preferences.
+- Imported media is copied into CatCup's private app storage so project references do not rely on temporary picker-cache files.
+- Basic timeline undo/redo and drag-to-reposition clips.
+
+
 The Rust workspace currently includes:
 
 - An eframe-based editing workspace with a dark CatCup theme.
 - Android-native video selection using the system media picker. The desktop picker also lists a wide range of containers and video extensions: MP4, M4V, MOV, AVI, MKV, WebM, WMV, FLV, 3GP, MPEG, TS, MTS, MXF, VOB, OGV, and additional formats.
-- Imported media held as local files for the duration of the editing session.
-- Format selection is not a guarantee that every codec can be decoded: device codec availability and the not-yet-connected media decoder determine actual playback compatibility.
+- Imported media copied into CatCup-managed local storage for project reuse.
+- Actual playback compatibility depends on the container, codec and decoder available to the device; the media engine selects Android MediaCodec when it can and reports unsupported inputs.
 - A multi-lane timeline model with video and audio track rows.
 - An Export Settings panel with 30/60/90/120/240 FPS choices, landscape/portrait/square resolution presets and custom dimensions.
 - Export format choices for MP4, MKV, MOV, WebM, AVI, GIF, and audio-only MP3/WAV.
@@ -20,7 +30,7 @@ The Rust workspace currently includes:
 - A Rust desktop entry point for development and UI iteration.
 - A cargo-apk2 workflow that builds an Android APK for ARM64.
 
-**The preview decoder, source-duration probing, audio processing and actual render/export engine are not connected yet.** Export settings are configurable in the UI, but the Start export action remains disabled until a real renderer is integrated. The settings are currently held for the active app session and are not yet saved into a project file. The current timeline creates an editable 8-second draft segment because source metadata has not been wired in. The UI labels these limitations rather than pretending playback or export already works.
+**The actual multi-clip composition and export/encoding engine are not connected yet.** The media player can preview an individual imported source, but it does not yet composite timeline layers, transitions, keyframes or effects into a completed video. Export settings are configurable in the UI, but Start export remains disabled until a real renderer is integrated. A .catcup project file stores references to the media copied into CatCup's private storage; to move a project to another device, transfer the referenced media files too.
 
 ## Technology
 
