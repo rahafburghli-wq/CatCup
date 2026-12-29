@@ -63,6 +63,22 @@ struct TimelineClip {
     volume: f32,
     #[serde(default)]
     muted: bool,
+    #[serde(default = "default_contrast")]
+    contrast: f32,
+    #[serde(default = "default_saturation")]
+    saturation: f32,
+    #[serde(default)]
+    brightness: f32,
+    #[serde(default)]
+    fade_in_ms: u64,
+    #[serde(default)]
+    fade_out_ms: u64,
+    #[serde(default)]
+    overlay_text: String,
+    #[serde(default = "default_overlay_size")]
+    overlay_size: f32,
+    #[serde(default)]
+    overlay_y: f32,
 }
 
 impl TimelineClip {
@@ -483,11 +499,34 @@ impl CatCup {
         }
 
         let frame = self.player.as_ref().and_then(|player| player.current_frame());
+        let effect_settings = self.selected_clip.and_then(|index| self.clips.get(index))
+            .map(|clip| (clip.brightness, clip.contrast, clip.saturation, clip.fade_in_ms, clip.fade_out_ms));
         if let Some(VideoFrame::Bgra { width, height, bgra, pts }) = frame {
             if self.last_preview_pts != Some(pts) && width > 0 && height > 0 {
+                let (brightness, contrast, saturation, fade_in_ms, fade_out_ms) =
+                    effect_settings.unwrap_or((0.0, 1.0, 1.0, 0, 0));
+                let source_ms = pts.as_millis().min(u64::MAX as u128) as u64;
+                let duration_ms = self.player.as_ref().and_then(|player| player.duration())
+                    .map(|d| d.as_millis().min(u64::MAX as u128) as u64).unwrap_or(0);
+                let fade_in = if fade_in_ms > 0 { (source_ms as f32 / fade_in_ms as f32).clamp(0.0, 1.0) } else { 1.0 };
+                let fade_out = if fade_out_ms > 0 && duration_ms > source_ms {
+                    ((duration_ms - source_ms) as f32 / fade_out_ms as f32).clamp(0.0, 1.0)
+                } else { 1.0 };
+                let fade = fade_in.min(fade_out);
                 let mut rgba = Vec::with_capacity(bgra.len());
                 for pixel in bgra.chunks_exact(4) {
-                    rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+                    let b = pixel[0] as f32;
+                    let g = pixel[1] as f32;
+                    let r = pixel[2] as f32;
+                    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    let adjust = |value: f32, gray: f32, sat: f32| {
+                        ((((gray + (value - gray) * sat - 127.5) * contrast) + 127.5)
+                            + brightness * 255.0) * fade
+                    };
+                    let red = adjust(r, luma, saturation).clamp(0.0, 255.0) as u8;
+                    let green = adjust(g, luma, saturation).clamp(0.0, 255.0) as u8;
+                    let blue = adjust(b, luma, saturation).clamp(0.0, 255.0) as u8;
+                    rgba.extend_from_slice(&[red, green, blue, pixel[3]]);
                 }
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [width as usize, height as usize],
@@ -855,6 +894,14 @@ impl CatCup {
             speed: 1.0,
             volume: 1.0,
             muted: false,
+            contrast: 1.0,
+            saturation: 1.0,
+            brightness: 0.0,
+            fade_in_ms: 0,
+            fade_out_ms: 0,
+            overlay_text: String::new(),
+            overlay_size: 32.0,
+            overlay_y: 0.0,
         });
         self.selected_clip = Some(self.clips.len() - 1);
         self.playhead_ms = start;
@@ -913,6 +960,14 @@ impl CatCup {
             speed: original.speed,
             volume: original.volume,
             muted: original.muted,
+            contrast: original.contrast,
+            saturation: original.saturation,
+            brightness: original.brightness,
+            fade_in_ms: original.fade_in_ms,
+            fade_out_ms: original.fade_out_ms,
+            overlay_text: original.overlay_text.clone(),
+            overlay_size: original.overlay_size,
+            overlay_y: original.overlay_y,
         };
         self.clips.insert(index + 1, right);
         self.selected_clip = Some(index + 1);
@@ -1255,6 +1310,24 @@ impl CatCup {
                     ui.add(egui::Slider::new(&mut clip.speed, 0.25..=4.0).text("Speed").suffix("×"));
                     ui.add(egui::Slider::new(&mut clip.volume, 0.0..=1.0).text("Volume"));
                     ui.checkbox(&mut clip.muted, "Mute this clip");
+
+                    ui.separator();
+                    ui.label(RichText::new("Color grading").color(CYAN).strong());
+                    ui.add(egui::Slider::new(&mut clip.brightness, -0.5..=0.5).text("Brightness"));
+                    ui.add(egui::Slider::new(&mut clip.contrast, 0.5..=2.0).text("Contrast"));
+                    ui.add(egui::Slider::new(&mut clip.saturation, 0.0..=2.5).text("Saturation"));
+
+                    ui.separator();
+                    ui.label(RichText::new("Fade").color(CYAN).strong());
+                    ui.add(egui::Slider::new(&mut clip.fade_in_ms, 0..=5_000).text("Fade in").suffix(" ms"));
+                    ui.add(egui::Slider::new(&mut clip.fade_out_ms, 0..=5_000).text("Fade out").suffix(" ms"));
+
+                    ui.separator();
+                    ui.label(RichText::new("Text overlay").color(CYAN).strong());
+                    ui.text_edit_singleline(&mut clip.overlay_text);
+                    ui.add(egui::Slider::new(&mut clip.overlay_size, 12.0..=72.0).text("Text size"));
+                    ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Vertical position"));
+
                     ui.separator();
                     ui.label(RichText::new(format!("Segment length: {}", format_time(clip.duration_ms())))
                         .size(11.0).color(GREEN).strong());
@@ -1302,6 +1375,18 @@ impl CatCup {
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
+                if let Some(clip) = self.selected_clip.and_then(|index| self.clips.get(index)) {
+                    if !clip.overlay_text.trim().is_empty() {
+                        let y = rect.center().y + clip.overlay_y * rect.height();
+                        ui.painter().text(
+                            egui::pos2(rect.center().x, y),
+                            Align2::CENTER_CENTER,
+                            clip.overlay_text.as_str(),
+                            FontId::proportional(clip.overlay_size),
+                            Color32::WHITE,
+                        );
+                    }
+                }
             } else if let Some(name) = title {
                 ui.painter().text(
                     rect.center() - Vec2::new(0.0, 12.0),
@@ -1593,6 +1678,9 @@ fn copy_media_to_storage(source: &std::path::Path, storage_dir: &std::path::Path
 
 fn default_speed() -> f32 { 1.0 }
 fn default_volume() -> f32 { 1.0 }
+fn default_contrast() -> f32 { 1.0 }
+fn default_saturation() -> f32 { 1.0 }
+fn default_overlay_size() -> f32 { 32.0 }
 
 fn safe_file_stem(value: &str) -> String {
     let cleaned: String = value.chars()
