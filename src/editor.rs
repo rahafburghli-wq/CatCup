@@ -1336,7 +1336,9 @@ impl CatCup {
                         });
                     });
             });
-    }    fn draw_mobile_edit(&mut self, ui: &mut egui::Ui) {
+    }
+
+    fn draw_mobile_edit(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Preview").size(13.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
