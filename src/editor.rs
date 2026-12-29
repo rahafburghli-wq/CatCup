@@ -43,7 +43,7 @@ impl Default for MediaAssetKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum MobileTab { Home, Edit, Media, Audio, Text, Stickers, Effects, Overlay, Captions, Filters, Transitions, Ai, Canvas, Export }
+enum MobileTab { Home, Edit, Media, Audio, Text, Stickers, Effects, Overlay, Captions, Filters, Favorites, Sequence, Transitions, Ai, Canvas, Export }
 
 impl MobileTab {
     fn label(self) -> &'static str {
@@ -58,6 +58,8 @@ impl MobileTab {
             Self::Overlay => "Overlay",
             Self::Captions => "Captions",
             Self::Filters => "Filters",
+            Self::Favorites => "Favorites",
+            Self::Sequence => "Sequence",
             Self::Transitions => "Transitions",
             Self::Ai => "AI",
             Self::Canvas => "Canvas",
@@ -77,6 +79,8 @@ impl MobileTab {
             Self::Overlay => "▧",
             Self::Captions => "▤",
             Self::Filters => "◉",
+            Self::Favorites => "★",
+            Self::Sequence => "☷",
             Self::Transitions => "⇄",
             Self::Ai => "✦",
             Self::Canvas => "▣",
@@ -135,6 +139,8 @@ struct TimelineClip {
     overlay_shadow: bool,
     #[serde(default)]
     overlay_stroke: f32,
+    #[serde(default)]
+    favorite: bool,
     #[serde(default = "default_scale")]
     scale: f32,
     #[serde(default)]
@@ -1204,6 +1210,7 @@ impl CatCup {
             overlay_gradient: false,
             overlay_shadow: false,
             overlay_stroke: 0.0,
+            favorite: false,
             scale: 1.0,
             position_x: 0.0,
             position_y: 0.0,
@@ -1227,6 +1234,42 @@ impl CatCup {
 
     fn timeline_end_ms(&self) -> u64 {
         self.clips.iter().map(TimelineClip::timeline_end_ms).max().unwrap_or(0)
+    }
+
+    fn move_selected_clip_track(&mut self, delta: isize) {
+        let Some(index) = self.selected_clip else {
+            self.status = "Select a timeline layer before moving tracks.".to_owned();
+            return;
+        };
+        let Some(current_track) = self.clips.get(index).map(|clip| clip.track_index) else { return };
+        let target = (current_track as isize + delta)
+            .clamp(0, self.tracks.len().saturating_sub(1) as isize) as usize;
+        if target == current_track {
+            self.status = "The layer is already at that track boundary.".to_owned();
+            return;
+        }
+        self.push_undo();
+        if let Some(clip) = self.clips.get_mut(index) {
+            clip.track_index = target;
+        }
+        self.is_dirty = true;
+        self.status = format!("Moved the selected layer to {}.", self.tracks[target]);
+    }
+
+    fn toggle_clip_favorite(&mut self) {
+        let Some(index) = self.selected_clip else {
+            self.status = "Select a timeline layer before favoriting it.".to_owned();
+            return;
+        };
+        self.push_undo();
+        let Some(clip) = self.clips.get_mut(index) else { return };
+        clip.favorite = !clip.favorite;
+        self.status = if clip.favorite {
+            "Added this layer to Favorites.".to_owned()
+        } else {
+            "Removed this layer from Favorites.".to_owned()
+        };
+        self.is_dirty = true;
     }
 
     fn toggle_bookmark(&mut self) {
@@ -1304,6 +1347,7 @@ impl CatCup {
         target.overlay_gradient = source.overlay_gradient;
         target.overlay_shadow = source.overlay_shadow;
         target.overlay_stroke = source.overlay_stroke;
+        target.favorite = source.favorite;
         target.scale = source.scale;
         target.position_x = source.position_x;
         target.position_y = source.position_y;
@@ -1376,6 +1420,7 @@ impl CatCup {
             overlay_gradient: original.overlay_gradient,
             overlay_shadow: original.overlay_shadow,
             overlay_stroke: original.overlay_stroke,
+            favorite: original.favorite,
             scale: original.scale,
             position_x: original.position_x,
             position_y: original.position_y,
@@ -1546,6 +1591,7 @@ impl CatCup {
                                 MobileTab::Edit, MobileTab::Media, MobileTab::Audio,
                                 MobileTab::Text, MobileTab::Stickers, MobileTab::Effects,
                                 MobileTab::Overlay, MobileTab::Filters, MobileTab::Captions,
+                                MobileTab::Favorites, MobileTab::Sequence,
                                 MobileTab::Transitions, MobileTab::Ai, MobileTab::Canvas,
                             ] {
                                 let selected = self.mobile_tab == tab;
@@ -1617,6 +1663,8 @@ impl CatCup {
             MobileTab::Overlay => self.draw_mobile_overlay(ui),
             MobileTab::Captions => self.draw_mobile_captions(ui),
             MobileTab::Filters => self.draw_mobile_filters(ui),
+            MobileTab::Favorites => self.draw_mobile_favorites(ui),
+            MobileTab::Sequence => self.draw_mobile_sequence(ui),
             MobileTab::Transitions => self.draw_mobile_transitions(ui),
             MobileTab::Ai => self.draw_mobile_ai(ui),
             MobileTab::Canvas => self.draw_mobile_canvas(ui),
@@ -1724,8 +1772,7 @@ impl CatCup {
                                         if gap_ms > 0 {
                                             ui.add_space((gap_ms as f32 / 1000.0 * 12.0 * self.zoom).min(320.0));
                                         }
-                                        let width = (duration_ms / 1000) as f32 * 12.0 * self.zoom;
-                                        let width = width.clamp(76.0, 220.0);
+                                        let width = (*duration_ms as f32 / 1000.0 * 12.0 * self.zoom).clamp(76.0, 220.0);
                                         let fill = if *selected {
                                             Color32::from_rgb(29, 105, 150)
                                         } else if is_audio {
@@ -1733,13 +1780,45 @@ impl CatCup {
                                         } else {
                                             Color32::from_rgb(54, 67, 91)
                                         };
-                                        if ui.add_sized([width, 46.0], egui::Button::new(
-                                            format!("{}\n{}", name, duration)
-                                        ).fill(fill)).clicked() {
+                                        let favorite = self.clips.get(*index).map(|clip| clip.favorite).unwrap_or(false);
+                                        let label = format!("{}{}\\n{}", if favorite { "★ " } else { "" }, name, duration);
+                                        let response = ui.add_sized([width, 46.0],
+                                            egui::Button::new(label).fill(fill).sense(Sense::click_and_drag())
+                                        );
+                                        if response.clicked() {
                                             self.selected_clip = Some(*index);
                                             self.selected_media = Some(self.clips[*index].asset_index);
                                             self.playhead_ms = *start_ms;
                                             self.last_preview_pts = None;
+                                        }
+                                        if response.drag_started() {
+                                            if let Some(clip) = self.clips.get(*index) {
+                                                self.push_undo();
+                                                self.drag_origin = Some((*index, clip.timeline_start_ms, clip.track_index));
+                                                self.selected_clip = Some(*index);
+                                            }
+                                        }
+                                        if response.dragged() {
+                                            if let Some((origin_index, origin_ms, _origin_track)) = self.drag_origin {
+                                                if origin_index == *index {
+                                                    let delta_ms = (response.drag_delta().x / (12.0 * self.zoom) * 1_000.0).round() as i64;
+                                                    let raw = if delta_ms >= 0 {
+                                                        origin_ms.saturating_add(delta_ms as u64)
+                                                    } else {
+                                                        origin_ms.saturating_sub(delta_ms.unsigned_abs())
+                                                    };
+                                                    let snapped = ((raw.saturating_add(50)) / 100) * 100;
+                                                    if let Some(clip) = self.clips.get_mut(*index) {
+                                                        clip.timeline_start_ms = snapped;
+                                                    }
+                                                    self.is_dirty = true;
+                                                }
+                                            }
+                                        }
+                                        if response.drag_stopped() {
+                                            self.drag_origin = None;
+                                            self.status = "Moved timeline layer (100 ms snap).".to_owned();
+                                            self.is_dirty = true;
                                         }
                                         cursor_ms = (*start_ms).saturating_add(*duration_ms).max(cursor_ms);
                                     }
@@ -1766,6 +1845,9 @@ impl CatCup {
             if ui.add_sized([78.0, 36.0], egui::Button::new("Copy style").fill(PANEL_ALT)).clicked() { self.copy_selected_clip(); }
             if ui.add_sized([78.0, 36.0], egui::Button::new("Paste style").fill(PANEL_ALT)).clicked() { self.paste_clip_style(); }
             if ui.add_sized([64.0, 36.0], egui::Button::new("Delete").fill(PANEL_ALT)).clicked() { self.remove_selected_clip(); }
+            if ui.add_sized([66.0, 36.0], egui::Button::new("Track ↑").fill(PANEL_ALT)).clicked() { self.move_selected_clip_track(-1); }
+            if ui.add_sized([66.0, 36.0], egui::Button::new("Track ↓").fill(PANEL_ALT)).clicked() { self.move_selected_clip_track(1); }
+            if ui.add_sized([78.0, 36.0], egui::Button::new("★ Favorite").fill(PANEL_ALT)).clicked() { self.toggle_clip_favorite(); }
         });
         ui.add_space(4.0);
         if let Some(index) = self.selected_clip {
@@ -1816,6 +1898,65 @@ impl CatCup {
         }
     }
 
+    fn draw_mobile_favorites(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Favorites");
+        ui.label(RichText::new("Your favorite timeline layers.").size(9.0).color(MUTED));
+        let mut favorites: Vec<(usize, u64, String)> = self.clips.iter().enumerate()
+            .filter(|(_, clip)| clip.favorite)
+            .map(|(index, clip)| {
+                let name = self.media.get(clip.asset_index)
+                    .map(|asset| asset.name.clone())
+                    .unwrap_or_else(|| "Missing media".to_owned());
+                (index, clip.timeline_start_ms, name)
+            }).collect();
+        favorites.sort_by_key(|item| item.1);
+        if favorites.is_empty() {
+            ui.label(RichText::new("No favorites yet. Select a clip and tap ★ Favorite in Edit.")
+                .size(9.0).color(MUTED));
+        } else {
+            for (index, start, name) in favorites {
+                if ui.add_sized([ui.available_width(), 36.0],
+                    egui::Button::new(format!("★  {}  ·  {}", name, format_time(start))).fill(PANEL_ALT)
+                ).clicked() {
+                    self.selected_clip = Some(index);
+                    self.selected_media = self.clips.get(index).map(|clip| clip.asset_index);
+                    self.playhead_ms = start;
+                    self.mobile_tab = MobileTab::Edit;
+                }
+            }
+        }
+    }
+
+    fn draw_mobile_sequence(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Sequence Index");
+        ui.label(RichText::new("Jump to any clip in timeline order.").size(9.0).color(MUTED));
+        let mut sequence: Vec<(usize, u64, usize, String)> = self.clips.iter().enumerate()
+            .map(|(index, clip)| {
+                let name = self.media.get(clip.asset_index)
+                    .map(|asset| asset.name.clone())
+                    .unwrap_or_else(|| "Missing media".to_owned());
+                (index, clip.timeline_start_ms, clip.track_index, name)
+            }).collect();
+        sequence.sort_by_key(|item| item.1);
+        if sequence.is_empty() {
+            ui.label(RichText::new("Add clips to see the sequence index.").size(9.0).color(MUTED));
+        } else {
+            for (position, (index, start, track, name)) in sequence.into_iter().enumerate() {
+                let selected = self.selected_clip == Some(index);
+                let track_name = self.tracks.get(track).map(String::as_str).unwrap_or("?");
+                if ui.add_sized([ui.available_width(), 36.0],
+                    egui::Button::new(format!("{:02}.  {}  ·  {}  ·  {}", position + 1, name, track_name, format_time(start)))
+                        .fill(if selected { PANEL_HI } else { PANEL_ALT })
+                ).clicked() {
+                    self.selected_clip = Some(index);
+                    self.selected_media = self.clips.get(index).map(|clip| clip.asset_index);
+                    self.playhead_ms = start;
+                    self.mobile_tab = MobileTab::Edit;
+                }
+            }
+        }
+    }
+
     fn draw_mobile_transitions(&mut self, ui: &mut egui::Ui) {
         ui.heading("Transitions");
         ui.label(RichText::new("Transitions will be applied between adjacent clips once the multi-clip compositor is connected.")
@@ -1859,117 +2000,6 @@ impl CatCup {
             .size(9.0).color(MUTED));
     }
 
-    fn draw_mobile_edit(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Preview").size(13.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("{} clips", self.clips.len())).size(10.0).color(MUTED));
-            });
-        });
-        self.draw_preview(ui);
-
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            for (label, action) in [
-                ("＋ Media", 0), ("↶", 1), ("↷", 2), ("✂ Split", 3), ("Delete", 4),
-            ] {
-                let width = if label == "＋ Media" { 76.0 } else if label == "✂ Split" { 68.0 } else { 55.0 };
-                if ui.add_sized([width, 34.0], egui::Button::new(label).fill(PANEL_ALT)).clicked() {
-                    match action {
-                        0 => self.mobile_tab = MobileTab::Media,
-                        1 => self.undo(),
-                        2 => self.redo(),
-                        3 => self.split_selected_clip(),
-                        4 => self.remove_selected_clip(),
-                        _ => {}
-                    }
-                }
-            }
-        });
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Timeline").size(14.0).strong());
-            ui.label(RichText::new(format_time(self.playhead_ms)).color(CYAN).monospace());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("{} layers", self.tracks.len())).size(10.0).color(MUTED));
-            });
-        });
-        let max_time = self.timeline_end_ms().max(30_000);
-        ui.add(
-            egui::Slider::new(&mut self.playhead_ms, 0..=max_time)
-                .show_value(false)
-                .text("Playhead"),
-        );
-
-        if self.clips.is_empty() {
-            ui.add_space(8.0);
-            ui.label(RichText::new("Your timeline is empty. Tap Media to import a video or photo, then add it to the timeline.")
-                .color(MUTED));
-        } else {
-            for track_index in 0..self.tracks.len() {
-                let track_name = self.tracks[track_index].clone();
-                let is_audio_track = track_name.starts_with('A');
-                let items: Vec<(usize, String, String, bool)> = self.clips.iter().enumerate()
-                    .filter(|(_, clip)| clip.track_index == track_index)
-                    .map(|(index, clip)| {
-                        let name = self.media.get(clip.asset_index)
-                            .map(|asset| asset.name.clone())
-                            .unwrap_or_else(|| "Missing media".to_owned());
-                        let duration = format_time(clip.duration_ms());
-                        (index, name, duration, self.selected_clip == Some(index))
-                    }).collect();
-
-                ui.horizontal(|ui| {
-                    ui.add_sized([35.0, 40.0], egui::Label::new(
-                        RichText::new(track_name).size(10.0).strong().color(if is_audio_track { CYAN } else { MUTED })
-                    ));
-                    egui::ScrollArea::horizontal()
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                for (index, name, duration, selected) in &items {
-                                    let short_name: String = name.chars().take(12).collect();
-                                    let label = format!("{}\n{}", short_name, duration);
-                                    if ui.add_sized([104.0, 40.0], egui::Button::new(label)
-                                        .fill(if *selected { Color32::from_rgb(35, 85, 125) } else { PANEL_ALT })
-                                    ).clicked() {
-                                        self.selected_clip = Some(*index);
-                                        self.selected_media = Some(self.clips[*index].asset_index);
-                                        self.playhead_ms = self.clips[*index].timeline_start_ms;
-                                    }
-                                }
-                                if items.is_empty() {
-                                    if is_audio_track {
-                                        if ui.small_button("＋ Add audio").clicked() {
-                                            self.import_audio();
-                                        }
-                                    } else if ui.small_button("＋ Add clip").clicked() {
-                                        self.mobile_tab = MobileTab::Media;
-                                    }
-                                }
-                            });
-                        });
-                });
-            }
-        }
-
-        ui.add_space(5.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("＋ Video layer").clicked() {
-                self.push_undo();
-                self.tracks.insert(self.tracks.len().saturating_sub(1), format!("V{}", self.tracks.len()));
-            }
-            if ui.button("＋ Audio layer").clicked() {
-                self.push_undo();
-                self.tracks.push(format!("A{}", self.tracks.iter().filter(|name| name.starts_with('A')).count() + 1));
-            }
-            if ui.button("＋ Add selected to timeline").clicked() {
-                self.add_selected_to_timeline();
-            }
-        });
-    }
     fn draw_mobile_media(&mut self, ui: &mut egui::Ui) {
         ui.heading("Add media");
         ui.label(RichText::new("Bring videos, photos and sound into your project.").size(11.0).color(MUTED));
@@ -2267,7 +2297,6 @@ impl CatCup {
         ui.label(RichText::new("Change the selected clip's timing and appearance.").size(11.0).color(MUTED));
         let before = self.snapshot();
         let mut changed = false;
-        let mut add_keyframe = false;
         let local_time = self.selected_clip
             .and_then(|index| self.clips.get(index))
             .map(|clip| self.playhead_ms.saturating_sub(clip.timeline_start_ms))
@@ -2302,7 +2331,7 @@ impl CatCup {
             changed |= ui.add(egui::Slider::new(&mut clip.crop_top, 0.0..=0.45).text("Crop top")).changed();
             changed |= ui.add(egui::Slider::new(&mut clip.crop_bottom, 0.0..=0.45).text("Crop bottom")).changed();
             changed |= ui.add(egui::Slider::new(&mut clip.chroma_key_strength, 0.0..=1.0).text("Green key")).changed();
-            add_keyframe = ui.add_sized([ui.available_width(), 42.0], egui::Button::new("＋ Add / update keyframe")).clicked();
+            let add_keyframe = ui.add_sized([ui.available_width(), 42.0], egui::Button::new("＋ Add / update keyframe")).clicked();
             ui.label(RichText::new(format!("Length: {} • {} keyframes", format_time(clip.duration_ms()), clip.keyframes.len())).size(10.0).color(MUTED));
             if add_keyframe {
                 let frame = TransformKeyframe {
@@ -2826,7 +2855,7 @@ impl CatCup {
             ui.painter().rect_stroke(
                 rect,
                 12.0,
-                egui::Stroke::new(1.0, PANEL_HI),
+                egui::Stroke::new(1.0_f32, PANEL_HI),
                 egui::StrokeKind::Inside,
             );
 
@@ -3021,13 +3050,13 @@ impl CatCup {
                         let (ruler, _) = ui.allocate_exact_size(Vec2::new(total_width, 25.0), Sense::hover());
                         ui.painter().line_segment(
                             [ruler.left_bottom(), ruler.right_bottom()],
-                            egui::Stroke::new(1.0, PANEL_HI),
+                            egui::Stroke::new(1.0_f32, PANEL_HI),
                         );
                         for second in 0..=(max_time / 1_000).min(60) {
                             let x = ruler.left() + second as f32 * 34.0 * self.zoom;
                             ui.painter().line_segment(
                                 [egui::pos2(x, ruler.top() + 12.0), egui::pos2(x, ruler.bottom())],
-                                egui::Stroke::new(1.0, PANEL_HI),
+                                egui::Stroke::new(1.0_f32, PANEL_HI),
                             );
                             ui.painter().text(
                                 egui::pos2(x + 3.0, ruler.top() + 2.0),
@@ -3101,7 +3130,7 @@ impl CatCup {
                             let playhead_x = lane.left() + self.playhead_ms as f32 / 1_000.0 * 34.0 * self.zoom;
                             ui.painter().line_segment(
                                 [egui::pos2(playhead_x, lane.top()), egui::pos2(playhead_x, lane.bottom())],
-                                egui::Stroke::new(2.0, RED),
+                                egui::Stroke::new(2.0_f32, RED),
                             );
                             if start_undo_drag {
                                 self.push_undo();
