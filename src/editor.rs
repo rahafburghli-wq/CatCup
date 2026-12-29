@@ -1241,11 +1241,25 @@ impl CatCup {
             self.status = "Select a timeline layer before moving tracks.".to_owned();
             return;
         };
-        let Some(current_track) = self.clips.get(index).map(|clip| clip.track_index) else { return };
-        let target = (current_track as isize + delta)
-            .clamp(0, self.tracks.len().saturating_sub(1) as isize) as usize;
+        let Some((current_track, asset_index)) = self.clips.get(index)
+            .map(|clip| (clip.track_index, clip.asset_index))
+        else { return };
+        let is_audio = self.media.get(asset_index)
+            .map(|asset| asset.kind == MediaAssetKind::Audio)
+            .unwrap_or(false);
+        let compatible_tracks: Vec<usize> = self.tracks.iter().enumerate()
+            .filter(|(_, name)| if is_audio { name.starts_with('A') } else { name.starts_with('V') })
+            .map(|(track_index, _)| track_index)
+            .collect();
+        let Some(current_position) = compatible_tracks.iter().position(|track| *track == current_track) else {
+            self.status = "The selected layer is on an incompatible track.".to_owned();
+            return;
+        };
+        let target_position = (current_position as isize + delta)
+            .clamp(0, compatible_tracks.len().saturating_sub(1) as isize) as usize;
+        let target = compatible_tracks[target_position];
         if target == current_track {
-            self.status = "The layer is already at that track boundary.".to_owned();
+            self.status = "The layer is already at the compatible track boundary.".to_owned();
             return;
         }
         self.push_undo();
@@ -1795,6 +1809,7 @@ impl CatCup {
                                             self.selected_clip = Some(*index);
                                             self.selected_media = Some(self.clips[*index].asset_index);
                                             self.playhead_ms = *start_ms;
+                                            self.is_dirty = true;
                                             self.last_preview_pts = None;
                                         }
                                         if response.drag_started() {
@@ -1929,6 +1944,7 @@ impl CatCup {
                     self.selected_clip = Some(index);
                     self.selected_media = self.clips.get(index).map(|clip| clip.asset_index);
                     self.playhead_ms = start;
+                    self.is_dirty = true;
                     self.mobile_tab = MobileTab::Edit;
                 }
             }
@@ -1959,6 +1975,7 @@ impl CatCup {
                     self.selected_clip = Some(index);
                     self.selected_media = self.clips.get(index).map(|clip| clip.asset_index);
                     self.playhead_ms = start;
+                    self.is_dirty = true;
                     self.mobile_tab = MobileTab::Edit;
                 }
             }
