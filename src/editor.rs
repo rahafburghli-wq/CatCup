@@ -1,6 +1,7 @@
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Vec2};
 use robius_file_picker::{FileDialog, LocalFile};
 use serde::{Deserialize, Serialize};
+use alhazen_core::{Player, VideoFrame};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
@@ -33,6 +34,7 @@ const VIDEO_EXTENSIONS: &[&str] = &[
 struct ImportedMedia {
     name: String,
     path: PathBuf,
+    duration_ms: Option<u64>,
     _backing_file: Option<LocalFile>,
 }
 
@@ -59,6 +61,7 @@ impl TimelineClip {
 struct ProjectMedia {
     name: String,
     path: PathBuf,
+    duration_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,6 +90,7 @@ enum PickerMessage {
     Imported(String, LocalFile),
     ProjectLoaded(Result<ProjectDocument, String>),
     ProjectSaved(String),
+    PlaybackOpened(Result<(usize, Player, u64), String>),
     Failed(String),
 }
 
@@ -339,6 +343,10 @@ pub struct CatCup {
     undo_stack: Vec<EditorSnapshot>,
     redo_stack: Vec<EditorSnapshot>,
     drag_origin: Option<(usize, u64)>,
+    player: Option<Player>,
+    player_asset_index: Option<usize>,
+    preview_texture: Option<egui::TextureHandle>,
+    last_preview_pts: Option<Duration>,
 }
 
 impl CatCup {
@@ -362,9 +370,108 @@ impl CatCup {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             drag_origin: None,
+            player: None,
+            player_asset_index: None,
+            preview_texture: None,
+            last_preview_pts: None,
         }
     }
 
+
+
+    fn start_preview(&mut self) {
+        let clip = self.selected_clip.and_then(|index| self.clips.get(index).cloned());
+        let asset_index = clip.as_ref().map(|clip| clip.asset_index).or(self.selected_media);
+        let Some(asset_index) = asset_index else {
+            self.status = "Select or add a media file before playing.".to_owned();
+            return;
+        };
+        let start_ms = clip.as_ref().map(|clip| clip.trim_in_ms).unwrap_or(0);
+        if asset_index >= self.media.len() {
+            self.status = "The selected media is missing from the media library.".to_owned();
+            return;
+        }
+
+        if self.player_asset_index == Some(asset_index) {
+            if let Some(player) = self.player.as_ref() {
+                player.seek(Duration::from_millis(start_ms));
+                player.play();
+                self.is_playing = true;
+                self.status = "Preview playing.".to_owned();
+                return;
+            }
+        }
+
+        let path = self.media[asset_index].path.clone();
+        let sender = self.import_tx.clone();
+        self.is_playing = false;
+        self.player = None;
+        self.player_asset_index = None;
+        self.preview_texture = None;
+        self.last_preview_pts = None;
+        self.status = "Opening the Rust media decoder…".to_owned();
+        std::thread::spawn(move || {
+            let result = crate::media_engine::open_player(path, (1280, 720))
+                .map(|player| (asset_index, player, start_ms));
+            let _ = sender.send(PickerMessage::PlaybackOpened(result));
+        });
+    }
+
+    fn pause_preview(&mut self) {
+        if let Some(player) = self.player.as_ref() {
+            player.pause();
+        }
+        self.is_playing = false;
+        self.status = "Preview paused.".to_owned();
+    }
+
+    fn update_preview_frame(&mut self, ctx: &egui::Context) {
+        if self.is_playing {
+            if let Some(player) = self.player.as_ref() {
+                let source_position = player.position().as_millis().min(u64::MAX as u128) as u64;
+                let progress = self.selected_clip.and_then(|index| self.clips.get(index))
+                    .filter(|clip| Some(clip.asset_index) == self.player_asset_index)
+                    .map(|clip| {
+                        let bounded = source_position.clamp(clip.trim_in_ms, clip.trim_out_ms);
+                        (clip.timeline_start_ms.saturating_add(bounded.saturating_sub(clip.trim_in_ms)),
+                         source_position >= clip.trim_out_ms)
+                    });
+                if let Some((timeline_position, reached_end)) = progress {
+                    self.playhead_ms = timeline_position;
+                    if reached_end {
+                        player.pause();
+                        self.is_playing = false;
+                    }
+                } else {
+                    self.playhead_ms = source_position;
+                }
+            }
+        }
+
+        let frame = self.player.as_ref().and_then(|player| player.current_frame());
+        if let Some(VideoFrame::Cpu { width, height, bgra, pts }) = frame {
+            if self.last_preview_pts != Some(pts) && width > 0 && height > 0 {
+                let mut rgba = Vec::with_capacity(bgra.len());
+                for pixel in bgra.chunks_exact(4) {
+                    rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+                }
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [width as usize, height as usize],
+                    &rgba,
+                );
+                if let Some(texture) = self.preview_texture.as_mut() {
+                    texture.set(image, egui::TextureOptions::LINEAR);
+                } else {
+                    self.preview_texture = Some(ctx.load_texture(
+                        "catcup-live-preview",
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+                self.last_preview_pts = Some(pts);
+            }
+        }
+    }
 
     fn snapshot(&self) -> EditorSnapshot {
         EditorSnapshot {
@@ -426,6 +533,7 @@ impl CatCup {
             media: self.media.iter().map(|asset| ProjectMedia {
                 name: asset.name.clone(),
                 path: asset.path.clone(),
+                duration_ms: asset.duration_ms,
             }).collect(),
             clips: self.clips.clone(),
             tracks: self.tracks.clone(),
@@ -539,6 +647,7 @@ impl CatCup {
                     self.media.push(ImportedMedia {
                         name: name.clone(),
                         path,
+                        duration_ms: None,
                         _backing_file: Some(backing_file),
                     });
                     self.selected_media = Some(self.media.len() - 1);
@@ -549,12 +658,41 @@ impl CatCup {
                 PickerMessage::ProjectSaved(message) => {
                     self.status = message;
                 }
+                PickerMessage::PlaybackOpened(result) => match result {
+                    Ok((asset_index, player, start_ms)) => {
+                        if asset_index >= self.media.len() {
+                            self.status = "The selected media is no longer in this project.".to_owned();
+                        } else {
+                            if let Some(duration) = player.duration() {
+                                self.media[asset_index].duration_ms = Some(duration.as_millis().min(u64::MAX as u128) as u64);
+                            }
+                            if let Some((width, height)) = player.video_size() {
+                                self.status = format!("Preview ready • {width}×{height} • Android/device decoder selected automatically.");
+                            } else {
+                                self.status = "Media opened. Audio-only sources have no video preview.".to_owned();
+                            }
+                            if start_ms > 0 {
+                                player.seek(Duration::from_millis(start_ms));
+                            }
+                            player.play();
+                            self.player = Some(player);
+                            self.player_asset_index = Some(asset_index);
+                            self.last_preview_pts = None;
+                            self.is_playing = true;
+                        }
+                    }
+                    Err(error) => {
+                        self.is_playing = false;
+                        self.status = format!("Could not open media preview: {error}");
+                    }
+                },
                 PickerMessage::ProjectLoaded(result) => match result {
                     Ok(document) if document.schema_version == 1 => {
                         self.project_name = document.project_name;
                         self.media = document.media.into_iter().map(|asset| ImportedMedia {
                             name: asset.name,
                             path: asset.path,
+                            duration_ms: asset.duration_ms,
                             _backing_file: None,
                         }).collect();
                         let missing = self.media.iter().filter(|asset| !asset.path.exists()).count();
@@ -571,6 +709,10 @@ impl CatCup {
                         self.export = document.export;
                         self.selected_media = (!self.media.is_empty()).then_some(0);
                         self.selected_clip = None;
+                        self.player = None;
+                        self.player_asset_index = None;
+                        self.preview_texture = None;
+                        self.last_preview_pts = None;
                         self.undo_stack.clear();
                         self.redo_stack.clear();
                         self.status = if missing == 0 {
@@ -611,11 +753,11 @@ impl CatCup {
             track_index: 1.min(self.tracks.len().saturating_sub(1)),
             timeline_start_ms: start,
             trim_in_ms: 0,
-            trim_out_ms: DEFAULT_CLIP_LENGTH_MS,
+            trim_out_ms: self.media[asset_index].duration_ms.unwrap_or(DEFAULT_CLIP_LENGTH_MS).max(MIN_CLIP_MS),
         });
         self.selected_clip = Some(self.clips.len() - 1);
         self.playhead_ms = start;
-        self.status = "Added an editable 8-second draft segment. Source-duration probing is not connected yet.".to_owned();
+        self.status = if self.media[asset_index].duration_ms.is_some() { "Added media using its detected source duration.".to_owned() } else { "Added an 8-second draft segment. Play the source once to detect its true duration.".to_owned() };
     }
 
     fn timeline_end_ms(&self) -> u64 {
@@ -1001,6 +1143,8 @@ impl CatCup {
     }
 
     fn draw_preview(&mut self, ui: &mut egui::Ui) {
+        self.update_preview_frame(ui.ctx());
+        if self.is_playing { ui.ctx().request_repaint_after(Duration::from_millis(16)); }
         ui.vertical_centered(|ui| {
             ui.label(RichText::new("PREVIEW").size(10.0).color(MUTED).strong());
             let available = ui.available_size();
@@ -1020,12 +1164,19 @@ impl CatCup {
                 .and_then(|clip| self.media.get(clip.asset_index))
                 .map(|asset| asset.name.clone());
 
-            if let Some(name) = title {
+            if let Some(texture) = self.preview_texture.as_ref() {
+                ui.painter().image(
+                    texture.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else if let Some(name) = title {
                 ui.painter().text(
                     rect.center() - Vec2::new(0.0, 12.0),
                     Align2::CENTER_CENTER,
-                    "VIDEO PREVIEW ENGINE",
-                    FontId::proportional(17.0),
+                    "DECODER READY / WAITING FOR FRAME",
+                    FontId::proportional(15.0),
                     CYAN,
                 );
                 ui.painter().text(
@@ -1055,15 +1206,14 @@ impl CatCup {
             ui.add_space(5.0);
             ui.horizontal(|ui| {
                 if ui.button(if self.is_playing { "Ⅱ Pause" } else { "▶ Play" }).clicked() {
-                    self.is_playing = !self.is_playing;
-                    self.status = if self.is_playing {
-                        "Playback controls are a UI placeholder until the decoder is connected.".to_owned()
-                    } else {
-                        "Preview playback paused.".to_owned()
-                    };
+                    if self.is_playing { self.pause_preview(); } else { self.start_preview(); }
                 }
                 if ui.button("⟲").clicked() {
                     self.playhead_ms = 0;
+                    if let Some(player) = self.player.as_ref() {
+                        player.seek(Duration::from_millis(0));
+                        player.pause();
+                    }
                     self.is_playing = false;
                 }
                 ui.label(RichText::new(format_time(self.playhead_ms)).color(CYAN).monospace());
