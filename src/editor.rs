@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use alhazen_core::{Player, VideoFrame};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BG: Color32 = Color32::from_rgb(10, 12, 19);
 const PANEL: Color32 = Color32::from_rgb(19, 23, 35);
@@ -442,6 +442,9 @@ pub struct CatCup {
     redo_stack: Vec<EditorSnapshot>,
     drag_origin: Option<(usize, u64, usize)>,
     media_storage_dir: PathBuf,
+    autosave_path: PathBuf,
+    last_autosave: Instant,
+    is_dirty: bool,
     player: Option<Player>,
     player_asset_index: Option<usize>,
     preview_texture: Option<egui::TextureHandle>,
@@ -456,8 +459,9 @@ impl CatCup {
 
     pub fn with_media_dir(media_storage_dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&media_storage_dir);
+        let autosave_path = media_storage_dir.join("autosave.catcup");
         let (import_tx, import_rx) = mpsc::channel();
-        Self {
+        let mut app = Self {
             project_name: "Untitled project".to_owned(),
             media: Vec::new(),
             clips: Vec::new(),
@@ -476,11 +480,24 @@ impl CatCup {
             redo_stack: Vec::new(),
             drag_origin: None,
             media_storage_dir,
+            autosave_path,
+            last_autosave: Instant::now(),
+            is_dirty: false,
             player: None,
             player_asset_index: None,
             preview_texture: None,
             last_preview_pts: None,
+        };
+
+        if let Ok(bytes) = std::fs::read(&app.autosave_path) {
+            if let Ok(document) = serde_json::from_slice::<ProjectDocument>(&bytes) {
+                if document.schema_version == 1 {
+                    app.restore_project_document(document);
+                    app.status = "Recovered the last autosaved CatCup project.".to_owned();
+                }
+            }
         }
+        app
     }
 
 
