@@ -25,6 +25,7 @@ log = "0.4"
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.14"
 winit = "0.30"
+robius-android-env = "0.2.1"
 
 [package.metadata.android]
 package = "com.catcup.editor"
