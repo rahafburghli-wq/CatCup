@@ -1330,10 +1330,9 @@ impl CatCup {
 
                     ui.separator();
                     ui.label(RichText::new("Text overlay").color(CYAN).strong());
-                    ui.text_edit_singleline(&mut clip.overlay_text);
+                    preview_effect_changed |= ui.text_edit_singleline(&mut clip.overlay_text).changed();
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.overlay_size, 12.0..=72.0).text("Text size")).changed();
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Vertical position")).changed();
-                    preview_effect_changed |= ui.text_edit_singleline(&mut clip.overlay_text).changed();
 
                     ui.separator();
                     ui.label(RichText::new(format!("Segment length: {}", format_time(clip.duration_ms())))
