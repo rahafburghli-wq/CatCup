@@ -79,6 +79,14 @@ struct TimelineClip {
     overlay_size: f32,
     #[serde(default)]
     overlay_y: f32,
+    #[serde(default = "default_scale")]
+    scale: f32,
+    #[serde(default)]
+    position_x: f32,
+    #[serde(default)]
+    position_y: f32,
+    #[serde(default = "default_opacity")]
+    opacity: f32,
 }
 
 impl TimelineClip {
@@ -907,6 +915,10 @@ impl CatCup {
             overlay_text: String::new(),
             overlay_size: 32.0,
             overlay_y: 0.0,
+            scale: 1.0,
+            position_x: 0.0,
+            position_y: 0.0,
+            opacity: 1.0,
         });
         self.selected_clip = Some(self.clips.len() - 1);
         self.playhead_ms = start;
@@ -973,6 +985,10 @@ impl CatCup {
             overlay_text: original.overlay_text.clone(),
             overlay_size: original.overlay_size,
             overlay_y: original.overlay_y,
+            scale: original.scale,
+            position_x: original.position_x,
+            position_y: original.position_y,
+            opacity: original.opacity,
         };
         self.clips.insert(index + 1, right);
         self.selected_clip = Some(index + 1);
@@ -1332,7 +1348,14 @@ impl CatCup {
                     ui.label(RichText::new("Text overlay").color(CYAN).strong());
                     preview_effect_changed |= ui.text_edit_singleline(&mut clip.overlay_text).changed();
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.overlay_size, 12.0..=72.0).text("Text size")).changed();
-                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Vertical position")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Text vertical position")).changed();
+
+                    ui.separator();
+                    ui.label(RichText::new("Transform").color(CYAN).strong());
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.scale, 0.25..=2.0).text("Scale")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.position_x, -0.5..=0.5).text("Position X")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.position_y, -0.5..=0.5).text("Position Y")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.opacity, 0.0..=1.0).text("Opacity")).changed();
 
                     ui.separator();
                     ui.label(RichText::new(format!("Segment length: {}", format_time(clip.duration_ms())))
@@ -1378,16 +1401,26 @@ impl CatCup {
                 .map(|asset| asset.name.clone());
 
             if let Some(texture) = self.preview_texture.as_ref() {
-                ui.painter().image(
+                let transform = self.selected_clip.and_then(|index| self.clips.get(index))
+                    .map(|clip| (clip.scale, clip.position_x, clip.position_y, clip.opacity))
+                    .unwrap_or((1.0, 0.0, 0.0, 1.0));
+                let image_size = rect.size() * transform.0.clamp(0.25, 2.0);
+                let image_center = rect.center() + Vec2::new(
+                    transform.1 * rect.width(),
+                    transform.2 * rect.height(),
+                );
+                let image_rect = egui::Rect::from_center_size(image_center, image_size);
+                let preview_painter = ui.painter().with_clip_rect(rect);
+                preview_painter.image(
                     texture.id(),
-                    rect,
+                    image_rect,
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, (transform.3.clamp(0.0, 1.0) * 255.0) as u8),
                 );
                 if let Some(clip) = self.selected_clip.and_then(|index| self.clips.get(index)) {
                     if !clip.overlay_text.trim().is_empty() {
                         let y = rect.center().y + clip.overlay_y * rect.height();
-                        ui.painter().text(
+                        preview_painter.text(
                             egui::pos2(rect.center().x, y),
                             Align2::CENTER_CENTER,
                             clip.overlay_text.as_str(),
@@ -1690,6 +1723,8 @@ fn default_volume() -> f32 { 1.0 }
 fn default_contrast() -> f32 { 1.0 }
 fn default_saturation() -> f32 { 1.0 }
 fn default_overlay_size() -> f32 { 32.0 }
+fn default_scale() -> f32 { 1.0 }
+fn default_opacity() -> f32 { 1.0 }
 
 fn safe_file_stem(value: &str) -> String {
     let cleaned: String = value.chars()
