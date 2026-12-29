@@ -18,6 +18,7 @@ eframe = { version = "0.31", features = ["android-native-activity"] }
 robius-file-picker = "0.3.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 alhazen-core = { version = "0.9.2", default-features = false, features = ["native", "mediacodec", "audio-output", "native-aac", "native-mp3"] }
 log = "0.4"
 
