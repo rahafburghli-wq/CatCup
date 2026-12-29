@@ -11,7 +11,8 @@ The editor now has additional working foundations:
 - A Rust-native media playback pipeline via `alhazen-core`, using Android MediaCodec when available on the device and a BGRA frame output for the egui preview.
 - Source duration and dimensions are detected when a preview player opens successfully.
 - Playback and pause controls use the media player instead of being purely visual placeholders.
-- Project save/open uses `.catcup` project documents containing the timeline, track layout, playhead, zoom, media references and export preferences.
+- Project save/open uses `.catcup` project documents containing the timeline, track layout, keyframes, clip effects, playhead, zoom, media references and export preferences.
+- Local autosave recovery restores the most recent editing session after restarting CatCup; Ctrl+Z and Ctrl+Y shortcuts are available for editing history.
 - Imported media is copied into CatCup's private app storage so project references do not rely on temporary picker-cache files.
 - Basic timeline undo/redo and drag-to-reposition clips.
 
@@ -28,11 +29,11 @@ The Rust workspace currently includes:
 - Export format choices for MP4, MKV, MOV, WebM, AVI, GIF, and audio-only MP3/WAV.
 - Video/audio codec selection, automatic/hardware/software encoder preference, quality, bitrate, sample rate, channel layout, filename, and audio inclusion controls.
 - Add-to-timeline, clip selection, segment trimming controls, split-at-playhead, delete, horizontal/vertical clip movement and 100 ms snapping.
-- Per-clip speed, volume and mute controls, plus preview-side brightness, contrast, saturation, fade-in/fade-out and text overlays.
+- Per-clip speed, volume and mute controls, plus preview-side brightness, contrast, saturation, fade-in/fade-out, text overlays, crop masks, green-screen keying, scale/position/opacity and animated transform keyframes.
 - A Rust desktop entry point for development and UI iteration.
 - A cargo-apk2 workflow that builds an Android APK for ARM64.
 
-**The actual multi-clip composition and export/encoding engine are not connected yet.** The media player can preview an individual imported source, and the current color, fade, speed, volume and text controls affect that single-source preview. They are not yet baked into an exported file. The timeline does not yet mix overlapping video/audio clips or render transitions/keyframe animations. Export settings are configurable in the UI, but Start export remains disabled until a real renderer is integrated. A .catcup project file stores references to the media copied into CatCup's private storage; to move a project to another device, transfer the referenced media files too.
+**The multi-clip compositor, audio mixer and export/encoding engine are still unfinished.** Playback currently previews a selected source clip; per-clip color, fade, speed, volume, crop, chroma-key, transform, text and keyframe controls are applied to that preview, not to a completed output file. Overlapping clips are not yet composited together. Export settings are configurable, but Start export remains disabled until a real render pipeline is integrated. A `.catcup` project file stores references to media copied into CatCup's private storage; to move a project to another device, transfer the referenced media files too.
 
 ## Technology
 
