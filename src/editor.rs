@@ -493,7 +493,7 @@ impl CatCup {
             is_playing: false,
             show_export_settings: false,
             export: ExportSettings::default(),
-            status: "Import a video to start your first CatCup project.".to_owned(),
+            status: "Import a video or photo to start your first CatCup project.".to_owned(),
             import_tx,
             import_rx,
             undo_stack: Vec::new(),
@@ -666,7 +666,7 @@ impl CatCup {
         self.last_preview_pts = None;
         self.status = "Opening the Rust media decoder…".to_owned();
         std::thread::spawn(move || {
-            let result = crate::media_engine::open_player(path, (1280, 720))
+            let result = crate::media_engine::open_player(path, (960, 540))
                 .map(|player| (asset_index, player, start_ms, speed, volume, muted));
             let _ = sender.send(PickerMessage::PlaybackOpened(result));
         });
@@ -1106,7 +1106,7 @@ impl CatCup {
 
     fn add_selected_to_timeline(&mut self) {
         let Some(asset_index) = self.selected_media else {
-            self.status = "Select a video in the Media panel first.".to_owned();
+            self.status = "Select a video, photo or audio file in the Media panel first.".to_owned();
             return;
         };
         if asset_index >= self.media.len() {
@@ -1376,7 +1376,7 @@ impl CatCup {
                     self.selected_clip = Some(index);
                     self.selected_media = Some(clip.asset_index);
                     self.playhead_ms = clip.timeline_start_ms;
-                    self.start_preview();
+                    self.status = "Clip selected. Press Play when you're ready to preview it.".to_owned();
                 }
             }
         }
@@ -1885,7 +1885,7 @@ impl CatCup {
                         ui.add_space(22.0);
                         ui.label(RichText::new("▣").size(34.0).color(MUTED));
                         ui.label(RichText::new("No media yet").color(TEXT).strong());
-                        ui.label(RichText::new("Import videos to build your edit.").size(11.0).color(MUTED));
+                        ui.label(RichText::new("Import videos and photos to build your edit.").size(11.0).color(MUTED));
                     });
                 } else {
                     egui::ScrollArea::vertical().show(ui, |ui| {
