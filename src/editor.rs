@@ -1549,6 +1549,7 @@ impl CatCup {
                         ui.label(RichText::new(self.project_name.as_str()).size(9.0).color(MUTED));
                     });
                     ui.add_space(4.0);
+                    let previous_resolution = self.export.resolution;
                     egui::ComboBox::from_id_salt("catcup_mobile_resolution")
                         .selected_text(match self.export.resolution {
                             ResolutionPreset::P480 => "480P",
@@ -1564,6 +1565,9 @@ impl CatCup {
                             ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P1440, "2K");
                             ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P2160, "4K");
                         });
+                    if previous_resolution != self.export.resolution {
+                        self.is_dirty = true;
+                    }
                     if ui.add_sized([34.0, 34.0], egui::Button::new("↶").fill(PANEL_ALT)).clicked() {
                         self.undo();
                     }
@@ -1705,6 +1709,7 @@ impl CatCup {
                 .show_value(false)
                 .text("Playhead")
         ).changed() {
+            self.is_dirty = true;
             if let Some(player) = self.player.as_ref() {
                 let source_ms = self.selected_clip.and_then(|index| self.clips.get(index))
                     .map(|clip| clip.trim_in_ms.saturating_add(
@@ -1724,6 +1729,7 @@ impl CatCup {
                 for mark in marks {
                     if ui.small_button(format!("◆ {}", format_time(mark))).clicked() {
                         self.playhead_ms = mark;
+                        self.is_dirty = true;
                     }
                 }
             });
@@ -2361,6 +2367,7 @@ impl CatCup {
     }
 
     fn draw_mobile_export(&mut self, ui: &mut egui::Ui) {
+        let previous_settings = serde_json::to_vec(&self.export).unwrap_or_default();
         ui.heading("Export");
         ui.label(RichText::new("Choose your intended output settings.").size(11.0).color(MUTED));
         ui.label("Format");
@@ -2429,6 +2436,9 @@ impl CatCup {
         ui.add_enabled(false, egui::Button::new("Render & export (engine not connected)").min_size(Vec2::new(ui.available_width(), 46.0)));
         ui.label(RichText::new("The export profile is saved, but CatCup still needs its multi-track compositor, audio mixer and encoder before it can produce a finished video file.")
             .size(10.0).color(RED));
+        if previous_settings != serde_json::to_vec(&self.export).unwrap_or_default() {
+            self.is_dirty = true;
+        }
     }
 
     fn apply_theme(ctx: &egui::Context) {
