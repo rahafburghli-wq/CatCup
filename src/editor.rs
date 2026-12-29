@@ -112,7 +112,9 @@ struct TimelineClip {
 
 impl TimelineClip {
     fn duration_ms(&self) -> u64 {
-        self.trim_out_ms.saturating_sub(self.trim_in_ms)
+        let source_duration = self.trim_out_ms.saturating_sub(self.trim_in_ms);
+        (source_duration as f64 / self.speed.clamp(0.25, 4.0) as f64)
+            .round().clamp(0.0, u64::MAX as f64) as u64
     }
 
     fn timeline_end_ms(&self) -> u64 {
@@ -644,7 +646,9 @@ impl CatCup {
                     .filter(|clip| Some(clip.asset_index) == self.player_asset_index)
                     .map(|clip| {
                         let bounded = source_position.clamp(clip.trim_in_ms, clip.trim_out_ms);
-                        (clip.timeline_start_ms.saturating_add(bounded.saturating_sub(clip.trim_in_ms)),
+                        let source_delta = bounded.saturating_sub(clip.trim_in_ms);
+                        let timeline_delta = (source_delta as f64 / clip.speed.clamp(0.25, 4.0) as f64).round() as u64;
+                        (clip.timeline_start_ms.saturating_add(timeline_delta),
                          source_position >= clip.trim_out_ms)
                     });
                 if let Some((timeline_position, reached_end)) = progress {
@@ -944,7 +948,14 @@ impl CatCup {
                             self.status = "The selected media is no longer in this project.".to_owned();
                         } else {
                             if let Some(duration) = player.duration() {
-                                self.media[asset_index].duration_ms = Some(duration.as_millis().min(u64::MAX as u128) as u64);
+                                let duration_ms = duration.as_millis().min(u64::MAX as u128) as u64;
+                                self.media[asset_index].duration_ms = Some(duration_ms);
+                                for clip in self.clips.iter_mut().filter(|clip| clip.asset_index == asset_index) {
+                                    if clip.trim_in_ms == 0 && clip.trim_out_ms == DEFAULT_CLIP_LENGTH_MS {
+                                        clip.trim_out_ms = duration_ms.max(MIN_CLIP_MS);
+                                    }
+                                }
+                                self.is_dirty = true;
                             }
                             if let Some((width, height)) = player.video_size() {
                                 self.status = format!("Preview ready • {width}×{height} • Android/device decoder selected automatically.");
@@ -1075,8 +1086,9 @@ impl CatCup {
             return;
         }
 
-        let split_source_time = original.trim_in_ms
-            + (self.playhead_ms - original.timeline_start_ms);
+        let timeline_delta = self.playhead_ms - original.timeline_start_ms;
+        let source_delta = (timeline_delta as f64 * original.speed.clamp(0.25, 4.0) as f64).round() as u64;
+        let split_source_time = original.trim_in_ms.saturating_add(source_delta);
         if split_source_time.saturating_sub(original.trim_in_ms) < MIN_CLIP_MS
             || original.trim_out_ms.saturating_sub(split_source_time) < MIN_CLIP_MS
         {
