@@ -53,6 +53,9 @@ intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["andr
 name = "android.app.lib_name"
 value = "catcup"
  
+[patch.crates-io]
+robius-android-env = { git = "https://github.com/project-robius/robius-android-env", rev = "a4140eb09ec697b3c904228861a0a9b521ab398f" }
+
 [profile.release]
 opt-level = 2
 lto = "thin"
