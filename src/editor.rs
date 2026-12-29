@@ -59,6 +59,236 @@ enum PickerMessage {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    Mp4,
+    Mkv,
+    Mov,
+    WebM,
+    Avi,
+    Gif,
+    Mp3,
+    Wav,
+}
+
+impl ExportFormat {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Mp4 => "MP4",
+            Self::Mkv => "MKV",
+            Self::Mov => "MOV",
+            Self::WebM => "WebM",
+            Self::Avi => "AVI",
+            Self::Gif => "GIF",
+            Self::Mp3 => "MP3 audio",
+            Self::Wav => "WAV audio",
+        }
+    }
+
+    fn is_video(self) -> bool {
+        matches!(self, Self::Mp4 | Self::Mkv | Self::Mov | Self::WebM | Self::Avi | Self::Gif)
+    }
+
+    fn video_codecs(self) -> &'static [VideoCodec] {
+        use VideoCodec::*;
+        match self {
+            Self::Mp4 => &[H264, H265, Av1],
+            Self::Mkv => &[H264, H265, Av1, Vp9],
+            Self::Mov => &[H264, H265, ProRes],
+            Self::WebM => &[Vp9, Av1],
+            Self::Avi => &[H264, Mpeg4, Mjpeg],
+            Self::Gif | Self::Mp3 | Self::Wav => &[],
+        }
+    }
+
+    fn audio_codecs(self) -> &'static [AudioCodec] {
+        use AudioCodec::*;
+        match self {
+            Self::Mp4 => &[Aac, Mp3],
+            Self::Mkv => &[Aac, Opus, Flac, Pcm, Mp3],
+            Self::Mov => &[Aac, Pcm],
+            Self::WebM => &[Opus, Vorbis],
+            Self::Avi => &[Mp3, Pcm],
+            Self::Gif => &[],
+            Self::Mp3 => &[Mp3],
+            Self::Wav => &[Pcm],
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VideoCodec {
+    H264,
+    H265,
+    Av1,
+    Vp9,
+    ProRes,
+    Mpeg4,
+    Mjpeg,
+}
+
+impl VideoCodec {
+    fn label(self) -> &'static str {
+        match self {
+            Self::H264 => "H.264 / AVC",
+            Self::H265 => "H.265 / HEVC",
+            Self::Av1 => "AV1",
+            Self::Vp9 => "VP9",
+            Self::ProRes => "Apple ProRes",
+            Self::Mpeg4 => "MPEG-4 Part 2",
+            Self::Mjpeg => "Motion JPEG",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AudioCodec {
+    Aac,
+    Opus,
+    Mp3,
+    Flac,
+    Pcm,
+    Vorbis,
+}
+
+impl AudioCodec {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Aac => "AAC",
+            Self::Opus => "Opus",
+            Self::Mp3 => "MP3",
+            Self::Flac => "FLAC",
+            Self::Pcm => "PCM",
+            Self::Vorbis => "Vorbis",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResolutionPreset {
+    P480,
+    P720,
+    P1080,
+    P1440,
+    P2160,
+    Portrait720,
+    Portrait1080,
+    Square1080,
+    Custom,
+}
+
+impl ResolutionPreset {
+    fn label(self) -> &'static str {
+        match self {
+            Self::P480 => "854 × 480 (480p)",
+            Self::P720 => "1280 × 720 (720p)",
+            Self::P1080 => "1920 × 1080 (1080p)",
+            Self::P1440 => "2560 × 1440 (1440p / 2K)",
+            Self::P2160 => "3840 × 2160 (2160p / 4K)",
+            Self::Portrait720 => "720 × 1280 (720p portrait)",
+            Self::Portrait1080 => "1080 × 1920 (1080p portrait)",
+            Self::Square1080 => "1080 × 1080 (square)",
+            Self::Custom => "Custom dimensions",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EncoderMode {
+    Auto,
+    Hardware,
+    Software,
+}
+
+impl EncoderMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatic (recommended)",
+            Self::Hardware => "Hardware encoder",
+            Self::Software => "Software encoder",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AudioChannels {
+    Mono,
+    Stereo,
+    Surround51,
+}
+
+impl AudioChannels {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Mono => "Mono",
+            Self::Stereo => "Stereo",
+            Self::Surround51 => "5.1 surround",
+        }
+    }
+}
+
+struct ExportSettings {
+    format: ExportFormat,
+    fps: u32,
+    resolution: ResolutionPreset,
+    custom_width: u32,
+    custom_height: u32,
+    video_codec: VideoCodec,
+    audio_codec: AudioCodec,
+    encoder: EncoderMode,
+    quality: u32,
+    video_bitrate_mbps: f32,
+    include_audio: bool,
+    audio_bitrate_kbps: u32,
+    audio_sample_rate: u32,
+    audio_channels: AudioChannels,
+    output_name: String,
+}
+
+impl Default for ExportSettings {
+    fn default() -> Self {
+        Self {
+            format: ExportFormat::Mp4,
+            fps: 60,
+            resolution: ResolutionPreset::P1080,
+            custom_width: 1920,
+            custom_height: 1080,
+            video_codec: VideoCodec::H264,
+            audio_codec: AudioCodec::Aac,
+            encoder: EncoderMode::Auto,
+            quality: 85,
+            video_bitrate_mbps: 12.0,
+            include_audio: true,
+            audio_bitrate_kbps: 192,
+            audio_sample_rate: 48_000,
+            audio_channels: AudioChannels::Stereo,
+            output_name: "CatCup Export".to_owned(),
+        }
+    }
+}
+
+impl ExportSettings {
+    fn normalize_codecs(&mut self) {
+        let video_codecs = self.format.video_codecs();
+        if let Some(first) = video_codecs.first() {
+            if !video_codecs.contains(&self.video_codec) {
+                self.video_codec = *first;
+            }
+        }
+
+        let audio_codecs = self.format.audio_codecs();
+        if let Some(first) = audio_codecs.first() {
+            if !audio_codecs.contains(&self.audio_codec) {
+                self.audio_codec = *first;
+            }
+        }
+
+        if self.format == ExportFormat::Gif {
+            self.include_audio = false;
+        }
+    }
+}
+
 pub struct CatCup {
     project_name: String,
     media: Vec<ImportedMedia>,
@@ -69,6 +299,8 @@ pub struct CatCup {
     playhead_ms: u64,
     zoom: f32,
     is_playing: bool,
+    show_export_settings: bool,
+    export: ExportSettings,
     status: String,
     import_tx: Sender<PickerMessage>,
     import_rx: Receiver<PickerMessage>,
@@ -87,6 +319,8 @@ impl CatCup {
             playhead_ms: 0,
             zoom: 1.0,
             is_playing: false,
+            show_export_settings: false,
+            export: ExportSettings::default(),
             status: "Import a video to start your first CatCup project.".to_owned(),
             import_tx,
             import_rx,
@@ -265,14 +499,192 @@ impl CatCup {
                             .font(egui::TextStyle::Button),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_enabled(false, egui::Button::new("Export  ↗"));
-                        ui.label(RichText::new("EXPORT ENGINE NEXT").size(9.0).color(MUTED));
-                        if ui.add(egui::Button::new("＋ Import video").fill(PURPLE)).clicked() {
+                        if ui.add(egui::Button::new("Export  ↗").fill(PURPLE)).clicked() {
+                            self.show_export_settings = true;
+                        }
+                        if ui.add(egui::Button::new("＋ Import video").fill(PANEL_ALT)).clicked() {
                             self.import_video();
                         }
                     });
                 });
             });
+    }
+
+    fn draw_export_settings(&mut self, ctx: &egui::Context) {
+        if !self.show_export_settings {
+            return;
+        }
+
+        let mut open = self.show_export_settings;
+        let mut apply_settings = false;
+
+        egui::Window::new("Export settings")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(440.0)
+            .min_width(320.0)
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Customize your output before rendering").color(CYAN).strong());
+                ui.label(RichText::new("These choices are editable now; actual rendering is not connected yet.")
+                    .size(10.0).color(MUTED));
+                ui.separator();
+
+                egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                    ui.heading("File");
+                    ui.label("File name");
+                    ui.text_edit_singleline(&mut self.export.output_name);
+
+                    let mut format_changed = false;
+                    egui::ComboBox::from_label("Output format")
+                        .selected_text(self.export.format.label())
+                        .show_ui(ui, |ui| {
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::Mp4, "MP4").clicked();
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::Mkv, "MKV").clicked();
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::Mov, "MOV").clicked();
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::WebM, "WebM").clicked();
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::Avi, "AVI").clicked();
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::Gif, "GIF").clicked();
+                            ui.separator();
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::Mp3, "MP3 audio only").clicked();
+                            format_changed |= ui.selectable_value(&mut self.export.format, ExportFormat::Wav, "WAV audio only").clicked();
+                        });
+                    if format_changed {
+                        self.export.normalize_codecs();
+                    }
+
+                    let is_video = self.export.format.is_video();
+                    let is_gif = self.export.format == ExportFormat::Gif;
+                    let is_audio_only = !is_video;
+
+                    ui.separator();
+                    if is_video {
+                        ui.heading("Video");
+                        egui::ComboBox::from_label("Resolution")
+                            .selected_text(self.export.resolution.label())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P480, "854 × 480 (480p)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P720, "1280 × 720 (720p)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P1080, "1920 × 1080 (1080p)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P1440, "2560 × 1440 (1440p / 2K)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P2160, "3840 × 2160 (2160p / 4K)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::Portrait720, "720 × 1280 (720p portrait)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::Portrait1080, "1080 × 1920 (1080p portrait)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::Square1080, "1080 × 1080 (square)");
+                                ui.selectable_value(&mut self.export.resolution, ResolutionPreset::Custom, "Custom dimensions");
+                            });
+
+                        if self.export.resolution == ResolutionPreset::Custom {
+                            ui.horizontal(|ui| {
+                                ui.label("Width");
+                                ui.add(egui::DragValue::new(&mut self.export.custom_width).range(16..=7680).suffix(" px"));
+                                ui.label("Height");
+                                ui.add(egui::DragValue::new(&mut self.export.custom_height).range(16..=7680).suffix(" px"));
+                            });
+                        }
+
+                        egui::ComboBox::from_label("Frame rate")
+                            .selected_text(format!("{} FPS", self.export.fps))
+                            .show_ui(ui, |ui| {
+                                for fps in [30_u32, 60, 90, 120, 240] {
+                                    ui.selectable_value(&mut self.export.fps, fps, format!("{fps} FPS"));
+                                }
+                            });
+                        ui.label(RichText::new("High frame rates need suitable source footage and encoder support; exporting at a higher FPS cannot create genuine missing motion detail.")
+                            .size(10.0).color(MUTED));
+
+                        if !is_gif {
+                            egui::ComboBox::from_label("Video codec")
+                                .selected_text(self.export.video_codec.label())
+                                .show_ui(ui, |ui| {
+                                    for codec in self.export.format.video_codecs().iter().copied() {
+                                        ui.selectable_value(&mut self.export.video_codec, codec, codec.label());
+                                    }
+                                });
+                            egui::ComboBox::from_label("Encoder")
+                                .selected_text(self.export.encoder.label())
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.export.encoder, EncoderMode::Auto, "Automatic (recommended)");
+                                    ui.selectable_value(&mut self.export.encoder, EncoderMode::Hardware, "Hardware encoder");
+                                    ui.selectable_value(&mut self.export.encoder, EncoderMode::Software, "Software encoder");
+                                });
+                            ui.add(egui::Slider::new(&mut self.export.quality, 1..=100).text("Quality").suffix(" / 100"));
+                            ui.add(egui::Slider::new(&mut self.export.video_bitrate_mbps, 1.0..=100.0)
+                                .text("Video bitrate").suffix(" Mbps").fixed_decimals(1));
+                        } else {
+                            ui.add(egui::Slider::new(&mut self.export.quality, 1..=100).text("GIF palette quality").suffix(" / 100"));
+                            ui.label(RichText::new("GIF is animated image output: it has no audio and uses a limited color palette.")
+                                .size(10.0).color(MUTED));
+                        }
+                    } else {
+                        ui.label(RichText::new("Audio-only export: video resolution and frame rate do not apply.")
+                            .size(10.0).color(MUTED));
+                    }
+
+                    if self.export.format != ExportFormat::Gif {
+                        ui.separator();
+                        ui.heading("Audio");
+                        if !is_audio_only {
+                            ui.checkbox(&mut self.export.include_audio, "Include audio");
+                        }
+                        ui.add_enabled_ui(is_audio_only || self.export.include_audio, |ui| {
+                            egui::ComboBox::from_label("Audio codec")
+                                .selected_text(self.export.audio_codec.label())
+                                .show_ui(ui, |ui| {
+                                    for codec in self.export.format.audio_codecs().iter().copied() {
+                                        ui.selectable_value(&mut self.export.audio_codec, codec, codec.label());
+                                    }
+                                });
+                            if !is_audio_only {
+                                ui.add(egui::Slider::new(&mut self.export.audio_bitrate_kbps, 64..=512)
+                                    .text("Audio bitrate").suffix(" kbps"));
+                            }
+                            egui::ComboBox::from_label("Sample rate")
+                                .selected_text(format!("{} kHz", self.export.audio_sample_rate / 1_000))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.export.audio_sample_rate, 44_100, "44.1 kHz");
+                                    ui.selectable_value(&mut self.export.audio_sample_rate, 48_000, "48 kHz");
+                                    ui.selectable_value(&mut self.export.audio_sample_rate, 96_000, "96 kHz");
+                                });
+                            egui::ComboBox::from_label("Channels")
+                                .selected_text(self.export.audio_channels.label())
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.export.audio_channels, AudioChannels::Mono, "Mono");
+                                    ui.selectable_value(&mut self.export.audio_channels, AudioChannels::Stereo, "Stereo");
+                                    ui.selectable_value(&mut self.export.audio_channels, AudioChannels::Surround51, "5.1 surround");
+                                });
+                        });
+                    }
+
+                    ui.separator();
+                    ui.label(RichText::new("Output location").strong());
+                    ui.label("CatCup will ask where to save the file when export is implemented.");
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply settings").clicked() {
+                            apply_settings = true;
+                        }
+                        ui.add_enabled(false, egui::Button::new("Start export"));
+                    });
+                    ui.label(RichText::new("Export engine not connected — no file will be rendered yet.")
+                        .size(10.0).color(RED));
+                });
+            });
+
+        if apply_settings {
+            self.show_export_settings = false;
+            self.status = format!(
+                "Export profile set: {} • {} FPS • {}. Rendering is not connected yet.",
+                self.export.format.label(),
+                self.export.fps,
+                if self.export.resolution == ResolutionPreset::Custom {
+                    format!("{}×{}", self.export.custom_width, self.export.custom_height)
+                } else {
+                    self.export.resolution.label().to_owned()
+                }
+            );
+        } else {
+            self.show_export_settings = open;
+        }
     }
 
     fn draw_media_panel(&mut self, ctx: &egui::Context) {
@@ -588,6 +1000,7 @@ impl eframe::App for CatCup {
         Self::apply_theme(ctx);
         self.receive_imports(ctx);
         self.draw_header(ctx);
+        self.draw_export_settings(ctx);
         self.draw_media_panel(ctx);
         self.draw_inspector(ctx);
         self.draw_timeline(ctx);
