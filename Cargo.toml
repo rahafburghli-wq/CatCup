@@ -37,7 +37,7 @@ min_sdk_version = 26
 target_sdk_version = 35
 
 [package.metadata.android.application]
-icon = "@drawable/ic_launcher"
+icon = "@drawable/ic_launcher_original"
 label = "CatCup"
 allow_backup = true
 
