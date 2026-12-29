@@ -19,6 +19,16 @@ const DEFAULT_CLIP_LENGTH_MS: u64 = 8_000;
 const MAX_TRIM_MS: u64 = 60_000;
 const MIN_CLIP_MS: u64 = 250;
 
+// Desktop picker filters use these extensions. On Android, the native video
+// picker uses the system-wide video category and is not restricted to this list.
+const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mov", "qt", "avi", "mkv", "webm", "wmv", "asf", "flv",
+    "f4v", "ogv", "ogm", "mpg", "mpeg", "mpe", "m2v", "mp2", "mts", "m2ts",
+    "m2t", "ts", "3gp", "3g2", "mxf", "vob", "rm", "rmvb", "divx", "m4p",
+    "m1v", "mpv", "mjpeg", "mjpg", "dv", "y4m", "ivf", "h264", "264",
+    "h265", "265", "hevc", "av1", "nut",
+];
+
 struct ImportedMedia {
     name: String,
     path: PathBuf,
@@ -87,6 +97,7 @@ impl CatCup {
         let sender = self.import_tx.clone();
         let result = FileDialog::new()
             .set_title("Import video into CatCup")
+            .add_filter("Video files", VIDEO_EXTENSIONS)
             .pick_video(move |result| match result {
                 Ok(Some(file)) => {
                     let name = file.file_name()
@@ -132,7 +143,7 @@ impl CatCup {
                     });
                     self.selected_media = Some(self.media.len() - 1);
                     self.status = format!(
-                        "Imported {name}. Media probing and frame decoding are the next engine tasks."
+                        "Imported {name}. The file is accepted; codec probing and frame decoding are still to be connected."
                     );
                 }
                 PickerMessage::Failed(error) => {
@@ -256,7 +267,7 @@ impl CatCup {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_enabled(false, egui::Button::new("Export  ↗"));
                         ui.label(RichText::new("EXPORT ENGINE NEXT").size(9.0).color(MUTED));
-                        if ui.button("＋ Import video").fill(PURPLE).clicked() {
+                        if ui.add(egui::Button::new("＋ Import video").fill(PURPLE)).clicked() {
                             self.import_video();
                         }
                     });
@@ -273,7 +284,7 @@ impl CatCup {
             .show(ctx, |ui| {
                 ui.heading("Media");
                 ui.label(RichText::new("PROJECT ASSETS").size(9.0).color(MUTED).strong());
-                if ui.button("＋ Import video").fill(PANEL_ALT).clicked() {
+                if ui.add(egui::Button::new("＋ Import video").fill(PANEL_ALT)).clicked() {
                     self.import_video();
                 }
                 ui.add_space(8.0);
