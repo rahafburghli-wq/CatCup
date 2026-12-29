@@ -111,12 +111,12 @@ impl TimelineClip {
 
     fn transform_at(&self, time_ms: u64) -> (f32, f32, f32, f32) {
         if self.keyframes.is_empty() {
-            return (self.position_x, self.position_y, self.scale, self.opacity);
+            return (self.scale, self.position_x, self.position_y, self.opacity);
         }
         let mut frames = self.keyframes.iter().collect::<Vec<_>>();
         frames.sort_by_key(|frame| frame.time_ms);
         let Some(first) = frames.first() else {
-            return (self.position_x, self.position_y, self.scale, self.opacity);
+            return (self.scale, self.position_x, self.position_y, self.opacity);
         };
         if time_ms <= first.time_ms {
             return (first.scale, first.position_x, first.position_y, first.opacity);
