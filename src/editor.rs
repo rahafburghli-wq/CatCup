@@ -500,17 +500,21 @@ impl CatCup {
 
         let frame = self.player.as_ref().and_then(|player| player.current_frame());
         let effect_settings = self.selected_clip.and_then(|index| self.clips.get(index))
-            .map(|clip| (clip.brightness, clip.contrast, clip.saturation, clip.fade_in_ms, clip.fade_out_ms));
+            .map(|clip| (
+                clip.brightness, clip.contrast, clip.saturation,
+                clip.fade_in_ms, clip.fade_out_ms,
+                clip.trim_in_ms, clip.trim_out_ms,
+            ));
         if let Some(VideoFrame::Bgra { width, height, bgra, pts }) = frame {
             if self.last_preview_pts != Some(pts) && width > 0 && height > 0 {
-                let (brightness, contrast, saturation, fade_in_ms, fade_out_ms) =
-                    effect_settings.unwrap_or((0.0, 1.0, 1.0, 0, 0));
+                let (brightness, contrast, saturation, fade_in_ms, fade_out_ms, trim_in_ms, trim_out_ms) =
+                    effect_settings.unwrap_or((0.0, 1.0, 1.0, 0, 0, 0, u64::MAX));
                 let source_ms = pts.as_millis().min(u64::MAX as u128) as u64;
-                let duration_ms = self.player.as_ref().and_then(|player| player.duration())
-                    .map(|d| d.as_millis().min(u64::MAX as u128) as u64).unwrap_or(0);
-                let fade_in = if fade_in_ms > 0 { (source_ms as f32 / fade_in_ms as f32).clamp(0.0, 1.0) } else { 1.0 };
-                let fade_out = if fade_out_ms > 0 && duration_ms > source_ms {
-                    ((duration_ms - source_ms) as f32 / fade_out_ms as f32).clamp(0.0, 1.0)
+                let clip_local_ms = source_ms.saturating_sub(trim_in_ms);
+                let remaining_ms = trim_out_ms.saturating_sub(source_ms);
+                let fade_in = if fade_in_ms > 0 { (clip_local_ms as f32 / fade_in_ms as f32).clamp(0.0, 1.0) } else { 1.0 };
+                let fade_out = if fade_out_ms > 0 {
+                    (remaining_ms as f32 / fade_out_ms as f32).clamp(0.0, 1.0)
                 } else { 1.0 };
                 let fade = fade_in.min(fade_out);
                 let mut rgba = Vec::with_capacity(bgra.len());
@@ -771,9 +775,10 @@ impl CatCup {
                         _backing_file: Some(backing_file),
                     });
                     self.selected_media = Some(self.media.len() - 1);
-                    self.status = format!(
-                        "Imported {name}. The file is accepted; codec probing and frame decoding are still to be connected."
-                    );
+                    self.status = match kind {
+                        MediaAssetKind::Video => format!("Imported {name}. Press Play to open the decoder and inspect the source."),
+                        MediaAssetKind::Audio => format!("Imported audio {name}. Add it to an audio lane to preview it."),
+                    };
                 }
                 PickerMessage::ProjectSaved(message) => {
                     self.status = message;
@@ -1286,6 +1291,7 @@ impl CatCup {
                 ui.label(RichText::new(name).strong().color(TEXT));
                 ui.separator();
 
+                let mut preview_effect_changed = false;
                 if let Some(clip) = self.selected_clip_mut() {
                     ui.label(RichText::new("Source trim").color(CYAN).strong());
                     let max_in = clip.trim_out_ms.saturating_sub(MIN_CLIP_MS).min(MAX_TRIM_MS);
@@ -1313,26 +1319,30 @@ impl CatCup {
 
                     ui.separator();
                     ui.label(RichText::new("Color grading").color(CYAN).strong());
-                    ui.add(egui::Slider::new(&mut clip.brightness, -0.5..=0.5).text("Brightness"));
-                    ui.add(egui::Slider::new(&mut clip.contrast, 0.5..=2.0).text("Contrast"));
-                    ui.add(egui::Slider::new(&mut clip.saturation, 0.0..=2.5).text("Saturation"));
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.brightness, -0.5..=0.5).text("Brightness")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.contrast, 0.5..=2.0).text("Contrast")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.saturation, 0.0..=2.5).text("Saturation")).changed();
 
                     ui.separator();
                     ui.label(RichText::new("Fade").color(CYAN).strong());
-                    ui.add(egui::Slider::new(&mut clip.fade_in_ms, 0..=5_000).text("Fade in").suffix(" ms"));
-                    ui.add(egui::Slider::new(&mut clip.fade_out_ms, 0..=5_000).text("Fade out").suffix(" ms"));
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.fade_in_ms, 0..=5_000).text("Fade in").suffix(" ms")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.fade_out_ms, 0..=5_000).text("Fade out").suffix(" ms")).changed();
 
                     ui.separator();
                     ui.label(RichText::new("Text overlay").color(CYAN).strong());
                     ui.text_edit_singleline(&mut clip.overlay_text);
-                    ui.add(egui::Slider::new(&mut clip.overlay_size, 12.0..=72.0).text("Text size"));
-                    ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Vertical position"));
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.overlay_size, 12.0..=72.0).text("Text size")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Vertical position")).changed();
+                    preview_effect_changed |= ui.text_edit_singleline(&mut clip.overlay_text).changed();
 
                     ui.separator();
                     ui.label(RichText::new(format!("Segment length: {}", format_time(clip.duration_ms())))
                         .size(11.0).color(GREEN).strong());
                     ui.label(RichText::new("Speed and volume affect source preview. Final composition/export will use the render engine when connected.")
                         .size(10.0).color(MUTED));
+                }
+                if preview_effect_changed {
+                    self.last_preview_pts = None;
                 }
                 if let Some(index) = self.selected_clip {
                     if let (Some(clip), Some(player)) = (self.clips.get(index), self.player.as_ref()) {
