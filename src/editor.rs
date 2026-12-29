@@ -43,16 +43,19 @@ impl Default for MediaAssetKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum MobileTab { Edit, Media, Audio, Text, Adjust, Export }
+enum MobileTab { Edit, Audio, Text, Effects, Overlay, Captions, Filters, Media, Export }
 
 impl MobileTab {
     fn label(self) -> &'static str {
         match self {
             Self::Edit => "Edit",
-            Self::Media => "Media",
             Self::Audio => "Audio",
             Self::Text => "Text",
-            Self::Adjust => "Adjust",
+            Self::Effects => "Effects",
+            Self::Overlay => "Overlay",
+            Self::Captions => "Captions",
+            Self::Filters => "Filters",
+            Self::Media => "Media",
             Self::Export => "Export",
         }
     }
@@ -60,15 +63,17 @@ impl MobileTab {
     fn icon(self) -> &'static str {
         match self {
             Self::Edit => "✂",
-            Self::Media => "▣",
             Self::Audio => "♫",
             Self::Text => "T",
-            Self::Adjust => "◉",
+            Self::Effects => "✧",
+            Self::Overlay => "▧",
+            Self::Captions => "▤",
+            Self::Filters => "◉",
+            Self::Media => "＋",
             Self::Export => "⇧",
         }
     }
 }
-
 struct ImportedMedia {
     name: String,
     path: PathBuf,
@@ -1272,28 +1277,40 @@ impl CatCup {
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    if self.mobile_tab != MobileTab::Edit
-                        && ui.add_sized([32.0, 36.0], egui::Button::new("‹").fill(PANEL_ALT)).clicked()
-                    {
+                    if ui.add_sized([32.0, 36.0], egui::Button::new("×").fill(PANEL)).clicked() {
                         self.mobile_tab = MobileTab::Edit;
                     }
-                    ui.label(RichText::new("CatCup").size(18.0).strong());
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.project_name)
-                            .desired_width(75.0)
-                            .font(egui::TextStyle::Button),
-                    );
-                    if ui.add_sized([46.0, 34.0], egui::Button::new("Save").fill(PANEL_ALT)).clicked() {
+                    ui.label(RichText::new("CatCup").size(17.0).strong());
+                    ui.label(RichText::new(self.project_name.as_str()).size(9.0).color(MUTED));
+                    egui::ComboBox::from_id_salt("catcup_mobile_resolution")
+                        .selected_text(match self.export.resolution {
+                            ResolutionPreset::P480 => "480P",
+                            ResolutionPreset::P720 | ResolutionPreset::Portrait720 => "720P",
+                            ResolutionPreset::P1440 => "2K",
+                            ResolutionPreset::P2160 => "4K",
+                            _ => "1080P",
+                        })
+                        .width(62.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P720, "720P");
+                            ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P1080, "1080P");
+                            ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P1440, "2K");
+                            ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P2160, "4K");
+                        });
+                    if ui.add_sized([34.0, 34.0], egui::Button::new("＋").fill(PANEL_ALT)).clicked() {
+                        self.mobile_tab = MobileTab::Media;
+                    }
+                    if ui.add_sized([48.0, 34.0], egui::Button::new("Save").fill(PANEL_ALT)).clicked() {
                         self.save_project();
                     }
-                    if ui.add_sized([54.0, 34.0], egui::Button::new("Export").fill(PURPLE)).clicked() {
+                    if ui.add_sized([58.0, 34.0], egui::Button::new("Export").fill(PURPLE)).clicked() {
                         self.mobile_tab = MobileTab::Export;
                     }
                 });
             });
 
         egui::TopBottomPanel::bottom("catcup_mobile_navigation")
-            .exact_height(68.0)
+            .exact_height(70.0)
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| {
                 egui::ScrollArea::horizontal()
@@ -1301,27 +1318,28 @@ impl CatCup {
                     .show(ui, |ui| {
                         ui.horizontal_centered(|ui| {
                             for tab in [
-                                MobileTab::Edit, MobileTab::Media, MobileTab::Audio,
-                                MobileTab::Text, MobileTab::Adjust, MobileTab::Export,
+                                MobileTab::Edit, MobileTab::Audio, MobileTab::Text,
+                                MobileTab::Effects, MobileTab::Overlay,
+                                MobileTab::Captions, MobileTab::Filters,
                             ] {
                                 let selected = self.mobile_tab == tab;
                                 ui.vertical_centered(|ui| {
                                     let icon_color = if selected { PURPLE } else { MUTED };
                                     let button = egui::Button::new(
-                                        RichText::new(tab.icon()).size(21.0).color(icon_color)
+                                        RichText::new(tab.icon()).size(20.0).color(icon_color)
                                     )
                                     .fill(if selected { PANEL_HI } else { PANEL })
-                                    .min_size(Vec2::new(53.0, 35.0));
+                                    .min_size(Vec2::new(49.0, 35.0));
                                     if ui.add(button).clicked() {
                                         self.mobile_tab = tab;
                                     }
                                     ui.label(
                                         RichText::new(tab.label())
-                                            .size(10.0)
+                                            .size(9.0)
                                             .color(if selected { TEXT } else { MUTED })
                                     );
                                 });
-                                ui.add_space(4.0);
+                                ui.add_space(2.0);
                             }
                         });
                     });
@@ -1335,10 +1353,13 @@ impl CatCup {
                     .show(ui, |ui| {
                         match self.mobile_tab {
                             MobileTab::Edit => self.draw_mobile_edit(ui),
-                            MobileTab::Media => self.draw_mobile_media(ui),
                             MobileTab::Audio => self.draw_mobile_audio(ui),
                             MobileTab::Text => self.draw_mobile_text(ui),
-                            MobileTab::Adjust => self.draw_mobile_adjust(ui),
+                            MobileTab::Effects => self.draw_mobile_adjust(ui),
+                            MobileTab::Overlay => self.draw_mobile_overlay(ui),
+                            MobileTab::Captions => self.draw_mobile_captions(ui),
+                            MobileTab::Filters => self.draw_mobile_filters(ui),
+                            MobileTab::Media => self.draw_mobile_media(ui),
                             MobileTab::Export => self.draw_mobile_export(ui),
                         }
                         ui.add_space(8.0);
@@ -1575,8 +1596,138 @@ impl CatCup {
         }
     }
 
+    fn draw_mobile_overlay(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Overlay");
+        ui.label(RichText::new("Add another video or photo layer above your main footage.")
+            .size(11.0).color(MUTED));
+        ui.horizontal(|ui| {
+            if ui.add_sized([ui.available_width() * 0.5 - 4.0, 48.0],
+                egui::Button::new("＋ Video overlay").fill(PANEL_ALT)).clicked() {
+                self.import_video();
+            }
+            if ui.add_sized([ui.available_width(), 48.0],
+                egui::Button::new("＋ Photo overlay").fill(PANEL_ALT)).clicked() {
+                self.import_image();
+            }
+        });
+
+        ui.separator();
+        ui.label(RichText::new("Imported media").strong());
+        for index in 0..self.media.len() {
+            if self.media[index].kind == MediaAssetKind::Audio { continue; }
+            let selected = self.selected_media == Some(index);
+            let name = self.media[index].name.clone();
+            if ui.add_sized([ui.available_width(), 40.0],
+                egui::Button::new(name).fill(if selected { PANEL_HI } else { PANEL_ALT })
+            ).clicked() {
+                self.selected_media = Some(index);
+                self.selected_clip = None;
+            }
+        }
+
+        if ui.add_sized([ui.available_width(), 44.0],
+            egui::Button::new("＋ Add selected as overlay layer").fill(PURPLE)
+        ).clicked() {
+            self.add_selected_to_timeline();
+            if let Some(index) = self.selected_clip {
+                if let Some(overlay_track) = self.tracks.iter().enumerate()
+                    .filter(|(_, name)| name.starts_with('V'))
+                    .map(|(index, _)| index).last()
+                {
+                    if let Some(clip) = self.clips.get_mut(index) {
+                        clip.track_index = overlay_track;
+                    }
+                }
+            }
+            self.mobile_tab = MobileTab::Edit;
+        }
+        if ui.button("Add text overlay").clicked() {
+            self.mobile_tab = MobileTab::Text;
+        }
+    }
+
+    fn draw_mobile_captions(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Captions");
+        ui.label(RichText::new("Write a caption on the selected clip and position it over the video.")
+            .size(11.0).color(MUTED));
+        ui.label(RichText::new("Automatic speech-to-text caption generation is not integrated yet.")
+            .size(10.0).color(CYAN));
+        let before = self.snapshot();
+        let mut changed = false;
+        if let Some(clip) = self.selected_clip_mut() {
+            changed |= ui.add(egui::TextEdit::multiline(&mut clip.overlay_text)
+                .hint_text("Type caption text…")
+                .desired_rows(3)).changed();
+            changed |= ui.add(egui::Slider::new(&mut clip.overlay_size, 12.0..=72.0)
+                .text("Caption size")).changed();
+            changed |= ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4)
+                .text("Caption position")).changed();
+            if ui.button("Clear caption").clicked() {
+                clip.overlay_text.clear();
+                changed = true;
+            }
+        } else {
+            ui.label(RichText::new("Select a video or photo clip first.").color(MUTED));
+        }
+        if changed {
+            self.push_undo_snapshot(before);
+            self.last_preview_pts = None;
+        }
+    }
+
+    fn draw_mobile_filters(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Filters");
+        ui.label(RichText::new("Apply a color look to the selected clip.")
+            .size(11.0).color(MUTED));
+        let before = self.snapshot();
+        let mut preset: Option<usize> = None;
+        ui.horizontal_wrapped(|ui| {
+            for (index, label) in [
+                (0, "Original"), (1, "Warm"), (2, "Cool"),
+                (3, "Mono"), (4, "Fade"), (5, "Vivid"),
+            ] {
+                if ui.add_sized([92.0, 42.0], egui::Button::new(label).fill(PANEL_ALT)).clicked() {
+                    preset = Some(index);
+                }
+            }
+        });
+        let mut changed = false;
+        if let Some(index) = preset {
+            if let Some(clip) = self.selected_clip_mut() {
+                let (brightness, contrast, saturation) = match index {
+                    1 => (0.04, 1.08, 1.18),
+                    2 => (-0.02, 1.12, 0.88),
+                    3 => (0.0, 1.0, 0.0),
+                    4 => (0.06, 0.86, 0.72),
+                    5 => (0.0, 1.18, 1.45),
+                    _ => (0.0, 1.0, 1.0),
+                };
+                clip.brightness = brightness;
+                clip.contrast = contrast;
+                clip.saturation = saturation;
+                changed = true;
+            } else {
+                self.status = "Select a video or photo clip before applying a filter.".to_owned();
+            }
+        }
+        if let Some(clip) = self.selected_clip_mut() {
+            changed |= ui.add(egui::Slider::new(&mut clip.brightness, -0.5..=0.5)
+                .text("Brightness")).changed();
+            changed |= ui.add(egui::Slider::new(&mut clip.contrast, 0.5..=2.0)
+                .text("Contrast")).changed();
+            changed |= ui.add(egui::Slider::new(&mut clip.saturation, 0.0..=2.5)
+                .text("Saturation")).changed();
+        } else {
+            ui.label(RichText::new("Select a clip to edit its filter values.").color(MUTED));
+        }
+        if changed {
+            self.push_undo_snapshot(before);
+            self.last_preview_pts = None;
+        }
+    }
+
     fn draw_mobile_adjust(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Adjust");
+        ui.heading("Effects");
         ui.label(RichText::new("Change the selected clip's timing and appearance.").size(11.0).color(MUTED));
         let before = self.snapshot();
         let mut changed = false;
