@@ -1,4 +1,5 @@
 mod editor;
+mod media_engine;
 
 pub use editor::CatCup;
 
