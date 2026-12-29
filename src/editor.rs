@@ -43,13 +43,14 @@ impl Default for MediaAssetKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum MobileTab { Home, Edit, Audio, Text, Stickers, Effects, Overlay, Captions, Filters, Media, Export }
+enum MobileTab { Home, Edit, Media, Audio, Text, Stickers, Effects, Overlay, Captions, Filters, Transitions, Ai, Canvas, Export }
 
 impl MobileTab {
     fn label(self) -> &'static str {
         match self {
             Self::Home => "Home",
             Self::Edit => "Edit",
+            Self::Media => "Media",
             Self::Audio => "Audio",
             Self::Text => "Text",
             Self::Stickers => "Stickers",
@@ -57,7 +58,9 @@ impl MobileTab {
             Self::Overlay => "Overlay",
             Self::Captions => "Captions",
             Self::Filters => "Filters",
-            Self::Media => "Media",
+            Self::Transitions => "Transitions",
+            Self::Ai => "AI",
+            Self::Canvas => "Canvas",
             Self::Export => "Export",
         }
     }
@@ -66,6 +69,7 @@ impl MobileTab {
         match self {
             Self::Home => "⌂",
             Self::Edit => "✂",
+            Self::Media => "＋",
             Self::Audio => "♫",
             Self::Text => "T",
             Self::Stickers => "☺",
@@ -73,7 +77,9 @@ impl MobileTab {
             Self::Overlay => "▧",
             Self::Captions => "▤",
             Self::Filters => "◉",
-            Self::Media => "＋",
+            Self::Transitions => "⇄",
+            Self::Ai => "✦",
+            Self::Canvas => "▣",
             Self::Export => "⇧",
         }
     }
@@ -123,6 +129,12 @@ struct TimelineClip {
     overlay_size: f32,
     #[serde(default)]
     overlay_y: f32,
+    #[serde(default)]
+    overlay_gradient: bool,
+    #[serde(default)]
+    overlay_shadow: bool,
+    #[serde(default)]
+    overlay_stroke: f32,
     #[serde(default = "default_scale")]
     scale: f32,
     #[serde(default)]
@@ -208,6 +220,8 @@ struct ProjectDocument {
     tracks: Vec<String>,
     playhead_ms: u64,
     zoom: f32,
+    #[serde(default)]
+    bookmarks: Vec<u64>,
     export: ExportSettings,
 }
 
@@ -468,6 +482,8 @@ pub struct CatCup {
     tracks: Vec<String>,
     selected_media: Option<usize>,
     selected_clip: Option<usize>,
+    clip_clipboard: Option<TimelineClip>,
+    bookmarks: Vec<u64>,
     playhead_ms: u64,
     zoom: f32,
     is_playing: bool,
@@ -508,6 +524,8 @@ impl CatCup {
             tracks: vec!["V2".to_owned(), "V1".to_owned(), "A1".to_owned()],
             selected_media: None,
             selected_clip: None,
+            clip_clipboard: None,
+            bookmarks: Vec::new(),
             playhead_ms: 0,
             zoom: 1.0,
             is_playing: false,
@@ -559,6 +577,7 @@ impl CatCup {
             tracks: self.tracks.clone(),
             playhead_ms: self.playhead_ms,
             zoom: self.zoom,
+            bookmarks: self.bookmarks.clone(),
             export: self.export.clone(),
         }
     }
@@ -588,6 +607,7 @@ impl CatCup {
         };
         self.playhead_ms = document.playhead_ms;
         self.zoom = document.zoom.clamp(0.5, 2.5);
+        self.bookmarks = document.bookmarks;
         self.export = document.export;
         self.selected_media = (!self.media.is_empty()).then_some(0);
         self.selected_clip = None;
@@ -1181,6 +1201,9 @@ impl CatCup {
             overlay_text: String::new(),
             overlay_size: 32.0,
             overlay_y: 0.0,
+            overlay_gradient: false,
+            overlay_shadow: false,
+            overlay_stroke: 0.0,
             scale: 1.0,
             position_x: 0.0,
             position_y: 0.0,
@@ -1204,6 +1227,96 @@ impl CatCup {
 
     fn timeline_end_ms(&self) -> u64 {
         self.clips.iter().map(TimelineClip::timeline_end_ms).max().unwrap_or(0)
+    }
+
+    fn toggle_bookmark(&mut self) {
+        if let Some(index) = self.bookmarks.iter().position(|time| *time == self.playhead_ms) {
+            self.bookmarks.remove(index);
+            self.status = "Removed timeline bookmark.".to_owned();
+        } else {
+            self.bookmarks.push(self.playhead_ms);
+            self.bookmarks.sort_unstable();
+            self.bookmarks.dedup();
+            self.status = "Added a timeline bookmark.".to_owned();
+        }
+        self.is_dirty = true;
+    }
+
+    fn copy_selected_clip(&mut self) {
+        self.clip_clipboard = self.selected_clip.and_then(|index| self.clips.get(index)).cloned();
+        self.status = if self.clip_clipboard.is_some() {
+            "Copied the selected layer and its style.".to_owned()
+        } else {
+            "Select a layer before copying.".to_owned()
+        };
+    }
+
+    fn paste_clip(&mut self) {
+        let Some(mut clip) = self.clip_clipboard.clone() else {
+            self.status = "Copy a timeline layer first.".to_owned();
+            return;
+        };
+        self.push_undo();
+        clip.timeline_start_ms = self.playhead_ms.max(self.timeline_end_ms());
+        self.clips.push(clip.clone());
+        self.selected_clip = Some(self.clips.len() - 1);
+        self.selected_media = Some(clip.asset_index);
+        self.playhead_ms = clip.timeline_start_ms;
+        self.is_dirty = true;
+        self.status = "Pasted a copied timeline layer.".to_owned();
+    }
+
+    fn duplicate_selected_clip(&mut self) {
+        let Some(mut clip) = self.selected_clip.and_then(|index| self.clips.get(index)).cloned() else {
+            self.status = "Select a timeline layer to duplicate.".to_owned();
+            return;
+        };
+        self.push_undo();
+        clip.timeline_start_ms = clip.timeline_end_ms();
+        self.playhead_ms = clip.timeline_start_ms;
+        self.clips.push(clip.clone());
+        self.selected_clip = Some(self.clips.len() - 1);
+        self.selected_media = Some(clip.asset_index);
+        self.is_dirty = true;
+        self.status = "Duplicated the selected layer after the original.".to_owned();
+    }
+
+    fn paste_clip_style(&mut self) {
+        let Some(source) = self.clip_clipboard.clone() else {
+            self.status = "Copy a layer first to copy its style.".to_owned();
+            return;
+        };
+        let before = self.snapshot();
+        let Some(target) = self.selected_clip_mut() else {
+            self.status = "Select a target layer before pasting a style.".to_owned();
+            return;
+        };
+        target.speed = source.speed;
+        target.volume = source.volume;
+        target.muted = source.muted;
+        target.contrast = source.contrast;
+        target.saturation = source.saturation;
+        target.brightness = source.brightness;
+        target.fade_in_ms = source.fade_in_ms;
+        target.fade_out_ms = source.fade_out_ms;
+        target.overlay_size = source.overlay_size;
+        target.overlay_y = source.overlay_y;
+        target.overlay_gradient = source.overlay_gradient;
+        target.overlay_shadow = source.overlay_shadow;
+        target.overlay_stroke = source.overlay_stroke;
+        target.scale = source.scale;
+        target.position_x = source.position_x;
+        target.position_y = source.position_y;
+        target.opacity = source.opacity;
+        target.chroma_key_strength = source.chroma_key_strength;
+        target.crop_left = source.crop_left;
+        target.crop_right = source.crop_right;
+        target.crop_top = source.crop_top;
+        target.crop_bottom = source.crop_bottom;
+        self.push_undo_snapshot(before);
+        self.last_preview_pts = None;
+        self.is_dirty = true;
+        self.status = "Pasted clip appearance, motion and audio settings.".to_owned();
     }
 
     fn remove_selected_clip(&mut self) {
@@ -1373,16 +1486,21 @@ impl CatCup {
             return;
         }
 
+        // CapCut-inspired mobile workspace: the preview and timeline stay visible
+        // while the lower tool drawer changes. No full-screen tool-page navigation.
         egui::TopBottomPanel::top("catcup_mobile_header")
             .exact_height(48.0)
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    if ui.add_sized([32.0, 36.0], egui::Button::new("‹").fill(PANEL)).clicked() {
+                    if ui.add_sized([30.0, 36.0], egui::Button::new("‹").fill(PANEL)).clicked() {
                         self.mobile_tab = MobileTab::Home;
                     }
-                    ui.label(RichText::new("CatCup").size(17.0).strong());
-                    ui.label(RichText::new(self.project_name.as_str()).size(9.0).color(MUTED));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("CatCup").size(15.0).strong());
+                        ui.label(RichText::new(self.project_name.as_str()).size(9.0).color(MUTED));
+                    });
+                    ui.add_space(4.0);
                     egui::ComboBox::from_id_salt("catcup_mobile_resolution")
                         .selected_text(match self.export.resolution {
                             ResolutionPreset::P480 => "480P",
@@ -1391,27 +1509,30 @@ impl CatCup {
                             ResolutionPreset::P2160 => "4K",
                             _ => "1080P",
                         })
-                        .width(62.0)
+                        .width(58.0)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P720, "720P");
                             ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P1080, "1080P");
                             ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P1440, "2K");
                             ui.selectable_value(&mut self.export.resolution, ResolutionPreset::P2160, "4K");
                         });
-                    if ui.add_sized([34.0, 34.0], egui::Button::new("＋").fill(PANEL_ALT)).clicked() {
-                        self.mobile_tab = MobileTab::Media;
+                    if ui.add_sized([34.0, 34.0], egui::Button::new("↶").fill(PANEL_ALT)).clicked() {
+                        self.undo();
                     }
-                    if ui.add_sized([48.0, 34.0], egui::Button::new("Save").fill(PANEL_ALT)).clicked() {
+                    if ui.add_sized([34.0, 34.0], egui::Button::new("↷").fill(PANEL_ALT)).clicked() {
+                        self.redo();
+                    }
+                    if ui.add_sized([42.0, 34.0], egui::Button::new("Save").fill(PANEL_ALT)).clicked() {
                         self.save_project();
                     }
-                    if ui.add_sized([58.0, 34.0], egui::Button::new("Export").fill(PURPLE)).clicked() {
+                    if ui.add_sized([55.0, 34.0], egui::Button::new("Export").fill(PURPLE)).clicked() {
                         self.mobile_tab = MobileTab::Export;
                     }
                 });
             });
 
-        egui::TopBottomPanel::bottom("catcup_mobile_navigation")
-            .exact_height(70.0)
+        egui::TopBottomPanel::bottom("catcup_mobile_tool_dock")
+            .exact_height(76.0)
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| {
                 egui::ScrollArea::horizontal()
@@ -1419,18 +1540,19 @@ impl CatCup {
                     .show(ui, |ui| {
                         ui.horizontal_centered(|ui| {
                             for tab in [
-                                MobileTab::Edit, MobileTab::Audio, MobileTab::Text,
-                                MobileTab::Stickers, MobileTab::Overlay,
-                                MobileTab::Effects, MobileTab::Filters, MobileTab::Captions,
+                                MobileTab::Edit, MobileTab::Media, MobileTab::Audio,
+                                MobileTab::Text, MobileTab::Stickers, MobileTab::Effects,
+                                MobileTab::Overlay, MobileTab::Filters, MobileTab::Captions,
+                                MobileTab::Transitions, MobileTab::Ai, MobileTab::Canvas,
                             ] {
                                 let selected = self.mobile_tab == tab;
                                 ui.vertical_centered(|ui| {
-                                    let icon_color = if selected { PURPLE } else { MUTED };
+                                    let color = if selected { CYAN } else { MUTED };
                                     let button = egui::Button::new(
-                                        RichText::new(tab.icon()).size(20.0).color(icon_color)
+                                        RichText::new(tab.icon()).size(21.0).color(color)
                                     )
                                     .fill(if selected { PANEL_HI } else { PANEL })
-                                    .min_size(Vec2::new(49.0, 35.0));
+                                    .min_size(Vec2::new(54.0, 38.0));
                                     if ui.add(button).clicked() {
                                         self.mobile_tab = tab;
                                     }
@@ -1440,39 +1562,300 @@ impl CatCup {
                                             .color(if selected { TEXT } else { MUTED })
                                     );
                                 });
-                                ui.add_space(2.0);
+                            }
+                            if ui.vertical_centered(|ui| {
+                                let selected = self.mobile_tab == MobileTab::Export;
+                                let clicked = ui.add(
+                                    egui::Button::new(RichText::new("⇧").size(21.0).color(if selected { CYAN } else { MUTED }))
+                                        .fill(if selected { PANEL_HI } else { PANEL })
+                                        .min_size(Vec2::new(54.0, 38.0))
+                                ).clicked();
+                                ui.label(RichText::new("Export").size(9.0).color(if selected { TEXT } else { MUTED }));
+                                clicked
+                            }).inner {
+                                self.mobile_tab = MobileTab::Export;
                             }
                         });
                     });
             });
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(8.0))
+        let drawer_height = if self.mobile_tab == MobileTab::Edit { 142.0 } else { 174.0 };
+        egui::TopBottomPanel::bottom("catcup_mobile_tool_drawer")
+            .exact_height(drawer_height)
+            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(8)))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        match self.mobile_tab {
-                            MobileTab::Home => {},
-                            MobileTab::Edit => self.draw_mobile_edit(ui),
-                            MobileTab::Audio => self.draw_mobile_audio(ui),
-                            MobileTab::Text => self.draw_mobile_text(ui),
-                            MobileTab::Stickers => self.draw_mobile_stickers(ui),
-                            MobileTab::Effects => self.draw_mobile_adjust(ui),
-                            MobileTab::Overlay => self.draw_mobile_overlay(ui),
-                            MobileTab::Captions => self.draw_mobile_captions(ui),
-                            MobileTab::Filters => self.draw_mobile_filters(ui),
-                            MobileTab::Media => self.draw_mobile_media(ui),
-                            MobileTab::Export => self.draw_mobile_export(ui),
-                        }
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("●").color(GREEN).size(9.0));
-                            ui.label(RichText::new(self.status.as_str()).size(10.0).color(MUTED));
-                        });
-                    });
+                    .max_height(drawer_height - 12.0)
+                    .show(ui, |ui| self.draw_mobile_tool_panel(ui));
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(8)))
+            .show(ctx, |ui| {
+                self.draw_mobile_workspace(ui);
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("●").color(GREEN).size(9.0));
+                    ui.label(RichText::new(self.status.as_str()).size(9.0).color(MUTED));
+                });
             });
     }
+
+    fn draw_mobile_tool_panel(&mut self, ui: &mut egui::Ui) {
+        match self.mobile_tab {
+            MobileTab::Home => {}
+            MobileTab::Edit => self.draw_mobile_edit_tools(ui),
+            MobileTab::Media => self.draw_mobile_media(ui),
+            MobileTab::Audio => self.draw_mobile_audio(ui),
+            MobileTab::Text => self.draw_mobile_text(ui),
+            MobileTab::Stickers => self.draw_mobile_stickers(ui),
+            MobileTab::Effects => self.draw_mobile_adjust(ui),
+            MobileTab::Overlay => self.draw_mobile_overlay(ui),
+            MobileTab::Captions => self.draw_mobile_captions(ui),
+            MobileTab::Filters => self.draw_mobile_filters(ui),
+            MobileTab::Transitions => self.draw_mobile_transitions(ui),
+            MobileTab::Ai => self.draw_mobile_ai(ui),
+            MobileTab::Canvas => self.draw_mobile_canvas(ui),
+            MobileTab::Export => self.draw_mobile_export(ui),
+        }
+    }
+
+    fn draw_mobile_workspace(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Preview").size(12.0).strong());
+            ui.label(RichText::new(format!("{} clips", self.clips.len())).size(9.0).color(MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format_time(self.playhead_ms)).monospace().color(CYAN));
+            });
+        });
+        self.draw_preview(ui);
+
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("TIMELINE").size(11.0).strong().color(TEXT));
+            ui.label(RichText::new(format!("{} tracks", self.tracks.len())).size(9.0).color(MUTED));
+            if ui.small_button("＋ Track").clicked() {
+                self.push_undo();
+                self.tracks.insert(self.tracks.len().saturating_sub(1), format!("V{}", self.tracks.len()));
+            }
+            if ui.small_button("＋ Audio").clicked() {
+                self.push_undo();
+                let next = self.tracks.iter().filter(|track| track.starts_with('A')).count() + 1;
+                self.tracks.push(format!("A{next}"));
+            }
+            if ui.small_button("◆ Mark").clicked() {
+                self.toggle_bookmark();
+            }
+        });
+        let max_time = self.timeline_end_ms().max(10_000);
+        if ui.add(
+            egui::Slider::new(&mut self.playhead_ms, 0..=max_time)
+                .show_value(false)
+                .text("Playhead")
+        ).changed() {
+            if let Some(player) = self.player.as_ref() {
+                let source_ms = self.selected_clip.and_then(|index| self.clips.get(index))
+                    .map(|clip| clip.trim_in_ms.saturating_add(
+                        self.playhead_ms.saturating_sub(clip.timeline_start_ms)
+                            .saturating_mul(clip.speed.clamp(0.25, 4.0) as u64)
+                    ))
+                    .unwrap_or(self.playhead_ms);
+                player.seek(Duration::from_millis(source_ms));
+                self.last_preview_pts = None;
+            }
+        }
+
+        if !self.bookmarks.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("BOOKMARKS").size(8.0).color(MUTED));
+                let marks = self.bookmarks.clone();
+                for mark in marks {
+                    if ui.small_button(format!("◆ {}", format_time(mark))).clicked() {
+                        self.playhead_ms = mark;
+                    }
+                }
+            });
+        }
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .max_height((ui.available_height() - 32.0).max(72.0))
+            .show(ui, |ui| {
+                for track_index in 0..self.tracks.len() {
+                    let track_name = self.tracks[track_index].clone();
+                    let is_audio = track_name.starts_with('A');
+                    let mut entries: Vec<(usize, String, String, u64, u64, bool)> = self.clips
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, clip)| clip.track_index == track_index)
+                        .map(|(index, clip)| {
+                            let asset = self.media.get(clip.asset_index);
+                            let name = asset.map(|asset| asset.name.clone()).unwrap_or_else(|| "Missing media".to_owned());
+                            let kind = asset.map(|asset| asset.kind);
+                            let icon = match kind {
+                                Some(MediaAssetKind::Video) => "▣",
+                                Some(MediaAssetKind::Image) => "▧",
+                                Some(MediaAssetKind::Audio) => "♫",
+                                None => "?",
+                            };
+                            (index, format!("{icon} {}", name.chars().take(13).collect::<String>()),
+                                format_time(clip.duration_ms()), clip.timeline_start_ms,
+                                clip.duration_ms(), self.selected_clip == Some(index))
+                        }).collect();
+                    entries.sort_by_key(|entry| entry.3);
+
+                    ui.horizontal(|ui| {
+                        ui.add_sized([34.0, 48.0], egui::Label::new(
+                            RichText::new(track_name).size(9.0).strong()
+                                .color(if is_audio { CYAN } else { MUTED })
+                        ));
+                        egui::ScrollArea::horizontal()
+                            .auto_shrink([false, true])
+                            .max_height(52.0)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let mut cursor_ms = 0_u64;
+                                    for (index, name, duration, start_ms, duration_ms, selected) in &entries {
+                                        let gap_ms = start_ms.saturating_sub(cursor_ms);
+                                        if gap_ms > 0 {
+                                            ui.add_space((gap_ms as f32 / 1000.0 * 12.0 * self.zoom).min(320.0));
+                                        }
+                                        let width = (duration_ms / 1000) as f32 * 12.0 * self.zoom;
+                                        let width = width.clamp(76.0, 220.0);
+                                        let fill = if *selected {
+                                            Color32::from_rgb(29, 105, 150)
+                                        } else if is_audio {
+                                            Color32::from_rgb(35, 83, 87)
+                                        } else {
+                                            Color32::from_rgb(54, 67, 91)
+                                        };
+                                        if ui.add_sized([width, 46.0], egui::Button::new(
+                                            format!("{}\n{}", name, duration)
+                                        ).fill(fill)).clicked() {
+                                            self.selected_clip = Some(*index);
+                                            self.selected_media = Some(self.clips[*index].asset_index);
+                                            self.playhead_ms = *start_ms;
+                                            self.last_preview_pts = None;
+                                        }
+                                        cursor_ms = (*start_ms).saturating_add(*duration_ms).max(cursor_ms);
+                                    }
+                                    if entries.is_empty() {
+                                        if ui.small_button(if is_audio { "＋ Import audio" } else { "＋ Add video" }).clicked() {
+                                            self.mobile_tab = if is_audio { MobileTab::Audio } else { MobileTab::Media };
+                                        }
+                                    }
+                                });
+                            });
+                    });
+                }
+            });
+    }
+
+    fn draw_mobile_edit_tools(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_sized([62.0, 36.0], egui::Button::new("↶ Undo").fill(PANEL_ALT)).clicked() { self.undo(); }
+            if ui.add_sized([62.0, 36.0], egui::Button::new("↷ Redo").fill(PANEL_ALT)).clicked() { self.redo(); }
+            if ui.add_sized([68.0, 36.0], egui::Button::new("✂ Split").fill(PANEL_ALT)).clicked() { self.split_selected_clip(); }
+            if ui.add_sized([76.0, 36.0], egui::Button::new("Duplicate").fill(PANEL_ALT)).clicked() { self.duplicate_selected_clip(); }
+            if ui.add_sized([58.0, 36.0], egui::Button::new("Copy").fill(PANEL_ALT)).clicked() { self.copy_selected_clip(); }
+            if ui.add_sized([58.0, 36.0], egui::Button::new("Paste").fill(PANEL_ALT)).clicked() { self.paste_clip(); }
+            if ui.add_sized([78.0, 36.0], egui::Button::new("Copy style").fill(PANEL_ALT)).clicked() { self.copy_selected_clip(); }
+            if ui.add_sized([78.0, 36.0], egui::Button::new("Paste style").fill(PANEL_ALT)).clicked() { self.paste_clip_style(); }
+            if ui.add_sized([64.0, 36.0], egui::Button::new("Delete").fill(PANEL_ALT)).clicked() { self.remove_selected_clip(); }
+        });
+        ui.add_space(4.0);
+        if let Some(index) = self.selected_clip {
+            if let Some(clip) = self.clips.get(index) {
+                let name = self.media.get(clip.asset_index).map(|asset| asset.name.as_str()).unwrap_or("Unknown media");
+                ui.label(RichText::new(format!("Selected: {name} • {} • {} keyframes", format_time(clip.duration_ms()), clip.keyframes.len()))
+                    .size(9.0).color(MUTED));
+            }
+        } else {
+            ui.label(RichText::new("Tap a timeline clip to edit it. Dragging, trimming handles and full compositing are still being built.")
+                .size(9.0).color(MUTED));
+        }
+    }
+
+    fn draw_mobile_ai(&mut self, ui: &mut egui::Ui) {
+        ui.heading("CatCup AI Studio");
+        ui.label(RichText::new("AI tools are optional. Core editing stays free and local.")
+            .size(10.0).color(MUTED));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("AI credits").strong());
+            ui.label(RichText::new("No AI provider connected").size(9.0).color(CYAN));
+        });
+        ui.label(RichText::new("No credits are being charged or represented as available. Connect an AI provider when these modules are integrated.")
+            .size(9.0).color(MUTED));
+        ui.separator();
+        for (name, detail) in [
+            ("AI avatars & talking presenters", "Requires an online video-generation provider."),
+            ("Script-to-video & AI story builder", "Requires text, image, video and audio generation services."),
+            ("Voice cloning & generated voices", "Requires a voice provider and explicit voice-owner consent."),
+            ("Beauty, face retouch & smart talking cut", "Requires dedicated vision models and subject tracking."),
+            ("AI assistant & Skills", "Requires the CatCup tool/agent runtime."),
+            ("Voice enhancement & cross-talk separation", "Requires an audio enhancement model."),
+            ("Generative object removal", "Requires video inpainting models and render compositing."),
+            ("Generative images, music & soundscapes", "Requires a connected generation provider."),
+            ("Auto captions & smart scene detection", "Requires the transcription and scene-analysis pipeline."),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("○").color(MUTED));
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(name).strong().size(10.0));
+                    ui.label(RichText::new(detail).size(9.0).color(MUTED));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("Not connected").size(8.0).color(RED));
+                });
+            });
+            ui.separator();
+        }
+    }
+
+    fn draw_mobile_transitions(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Transitions");
+        ui.label(RichText::new("Transitions will be applied between adjacent clips once the multi-clip compositor is connected.")
+            .size(9.0).color(MUTED));
+        for name in ["Cross dissolve", "Shape dissolve", "Fade through black", "Wipe", "Slide", "Zoom"] {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("◇").color(CYAN));
+                ui.label(name);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled(false, egui::Button::new("Unavailable"));
+                });
+            });
+        }
+    }
+
+    fn draw_mobile_canvas(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Canvas");
+        ui.label(RichText::new("Choose the project preview canvas. Rendering to these dimensions is not connected yet.")
+            .size(9.0).color(MUTED));
+        ui.horizontal_wrapped(|ui| {
+            for (label, aspect, preset) in [
+                ("9:16", 9.0_f32 / 16.0, ResolutionPreset::Portrait1080),
+                ("16:9", 16.0_f32 / 9.0, ResolutionPreset::P1080),
+                ("1:1", 1.0, ResolutionPreset::Square1080),
+                ("4:5", 4.0_f32 / 5.0, ResolutionPreset::Custom),
+            ] {
+                if ui.add_sized([68.0, 36.0], egui::Button::new(label)
+                    .fill(if (self.preview_aspect - aspect).abs() < 0.02 { PANEL_HI } else { PANEL_ALT })
+                ).clicked() {
+                    self.preview_aspect = aspect;
+                    self.export.resolution = preset;
+                    if preset == ResolutionPreset::Custom {
+                        self.export.custom_width = 1080;
+                        self.export.custom_height = 1350;
+                    }
+                    self.is_dirty = true;
+                }
+            }
+        });
+        ui.label(RichText::new("Multi-layer editing already has separate video and audio lanes. Freeform pan/zoom canvas and final aspect-ratio compositing are still under development.")
+            .size(9.0).color(MUTED));
+    }
+
     fn draw_mobile_edit(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Preview").size(13.0).strong());
@@ -1678,6 +2061,10 @@ impl CatCup {
             ui.label(RichText::new("Select an audio clip on the Edit tab to change its volume.").color(MUTED));
         }
         if changed { self.push_undo_snapshot(before); }
+        ui.separator();
+        ui.label(RichText::new("Advanced audio pipeline").strong().color(CYAN));
+        ui.label(RichText::new("Voice enhancement, pitch control, stereo balance, noise removal, auto ducking and cross-talk separation are planned modules. They will stay disabled until the real DSP/mixing pipeline is integrated.")
+            .size(9.0).color(MUTED));
     }
 
     fn draw_mobile_text(&mut self, ui: &mut egui::Ui) {
@@ -1691,6 +2078,11 @@ impl CatCup {
                 .desired_rows(3)).changed();
             changed |= ui.add(egui::Slider::new(&mut clip.overlay_size, 12.0..=72.0).text("Text size")).changed();
             changed |= ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Vertical position")).changed();
+            changed |= ui.checkbox(&mut clip.overlay_gradient, "Gradient fill").changed();
+            changed |= ui.checkbox(&mut clip.overlay_shadow, "Drop shadow").changed();
+            changed |= ui.add(egui::Slider::new(&mut clip.overlay_stroke, 0.0..=5.0).text("Stroke width")).changed();
+            ui.label(RichText::new("Layer styles are previewed on the canvas and saved with the project.")
+                .size(9.0).color(MUTED));
             if ui.button("Clear text").clicked() {
                 clip.overlay_text.clear();
                 changed = true;
@@ -2000,10 +2392,9 @@ impl CatCup {
         }
         ui.checkbox(&mut self.export.include_audio, "Include audio");
         ui.text_edit_singleline(&mut self.export.output_name);
-        if ui.add_sized([ui.available_width(), 46.0], egui::Button::new("Export video").fill(PURPLE)).clicked() {
-            self.status = "Export is not ready yet: the video render and encoding engine is still being built.".to_owned();
-        }
-        ui.label(RichText::new("The export controls save your preferences, but they do not create a rendered file yet.").size(10.0).color(MUTED));
+        ui.add_enabled(false, egui::Button::new("Render & export (engine not connected)").min_size(Vec2::new(ui.available_width(), 46.0)));
+        ui.label(RichText::new("The export profile is saved, but CatCup still needs its multi-track compositor, audio mixer and encoder before it can produce a finished video file.")
+            .size(10.0).color(RED));
     }
 
     fn apply_theme(ctx: &egui::Context) {
@@ -2467,13 +2858,64 @@ impl CatCup {
                 if let Some(clip) = self.selected_clip.and_then(|index| self.clips.get(index)) {
                     if !clip.overlay_text.trim().is_empty() {
                         let y = rect.center().y + clip.overlay_y * rect.height();
-                        preview_painter.text(
-                            egui::pos2(rect.center().x, y),
-                            Align2::CENTER_CENTER,
-                            clip.overlay_text.as_str(),
-                            FontId::proportional(clip.overlay_size),
-                            Color32::WHITE,
-                        );
+                        let font = FontId::proportional(clip.overlay_size);
+                        let center = egui::pos2(rect.center().x, y);
+                        if clip.overlay_shadow {
+                            preview_painter.text(
+                                center + Vec2::new(2.0, 3.0),
+                                Align2::CENTER_CENTER,
+                                clip.overlay_text.as_str(),
+                                font.clone(),
+                                Color32::from_black_alpha(190),
+                            );
+                        }
+                        if clip.overlay_stroke > 0.0 {
+                            let radius = clip.overlay_stroke.clamp(1.0, 5.0);
+                            for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0),
+                                (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)] {
+                                preview_painter.text(
+                                    center + Vec2::new(dx * radius, dy * radius),
+                                    Align2::CENTER_CENTER,
+                                    clip.overlay_text.as_str(),
+                                    font.clone(),
+                                    Color32::BLACK,
+                                );
+                            }
+                        }
+                        if clip.overlay_gradient {
+                            let chars: Vec<char> = clip.overlay_text.chars().collect();
+                            let mut widths = Vec::with_capacity(chars.len());
+                            let mut total_width = 0.0_f32;
+                            for ch in &chars {
+                                let galley = preview_painter.layout_no_wrap(ch.to_string(), font.clone(), Color32::WHITE);
+                                total_width += galley.size().x;
+                                widths.push(galley.size().x);
+                            }
+                            let mut x = center.x - total_width * 0.5;
+                            for (index, ch) in chars.iter().enumerate() {
+                                let t = if chars.len() <= 1 { 0.5 } else { index as f32 / (chars.len() - 1) as f32 };
+                                let color = Color32::from_rgb(
+                                    (95.0 + (45.0 - 95.0) * t) as u8,
+                                    (198.0 + (164.0 - 198.0) * t) as u8,
+                                    255,
+                                );
+                                let galley = preview_painter.layout_no_wrap(ch.to_string(), font.clone(), color);
+                                preview_painter.galley(
+                                    egui::pos2(x, center.y - galley.size().y * 0.5),
+                                    galley,
+                                    color,
+                                );
+                                x += widths.get(index).copied().unwrap_or(0.0);
+                            }
+                        } else {
+                            preview_painter.text(
+                                center,
+                                Align2::CENTER_CENTER,
+                                clip.overlay_text.as_str(),
+                                font,
+                                Color32::WHITE,
+                            );
+                        }
                     }
                 }
             } else if let Some(name) = title {
