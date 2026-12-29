@@ -1,5 +1,6 @@
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Vec2};
 use robius_file_picker::{FileDialog, LocalFile};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
@@ -32,10 +33,10 @@ const VIDEO_EXTENSIONS: &[&str] = &[
 struct ImportedMedia {
     name: String,
     path: PathBuf,
-    _backing_file: LocalFile,
+    _backing_file: Option<LocalFile>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct TimelineClip {
     asset_index: usize,
     track_index: usize,
@@ -54,12 +55,42 @@ impl TimelineClip {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct ProjectMedia {
+    name: String,
+    path: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ProjectDocument {
+    schema_version: u32,
+    project_name: String,
+    media: Vec<ProjectMedia>,
+    clips: Vec<TimelineClip>,
+    tracks: Vec<String>,
+    playhead_ms: u64,
+    zoom: f32,
+    export: ExportSettings,
+}
+
+#[derive(Clone)]
+struct EditorSnapshot {
+    clips: Vec<TimelineClip>,
+    tracks: Vec<String>,
+    selected_media: Option<usize>,
+    selected_clip: Option<usize>,
+    playhead_ms: u64,
+    zoom: f32,
+}
+
 enum PickerMessage {
     Imported(String, LocalFile),
+    ProjectLoaded(Result<ProjectDocument, String>),
+    ProjectSaved(String),
     Failed(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum ExportFormat {
     Mp4,
     Mkv,
@@ -116,7 +147,7 @@ impl ExportFormat {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum VideoCodec {
     H264,
     H265,
@@ -141,7 +172,7 @@ impl VideoCodec {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum AudioCodec {
     Aac,
     Opus,
@@ -164,7 +195,7 @@ impl AudioCodec {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum ResolutionPreset {
     P480,
     P720,
@@ -193,7 +224,7 @@ impl ResolutionPreset {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum EncoderMode {
     Auto,
     Hardware,
@@ -210,7 +241,7 @@ impl EncoderMode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum AudioChannels {
     Mono,
     Stereo,
@@ -227,6 +258,7 @@ impl AudioChannels {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct ExportSettings {
     format: ExportFormat,
     fps: u32,
@@ -304,6 +336,9 @@ pub struct CatCup {
     status: String,
     import_tx: Sender<PickerMessage>,
     import_rx: Receiver<PickerMessage>,
+    undo_stack: Vec<EditorSnapshot>,
+    redo_stack: Vec<EditorSnapshot>,
+    drag_origin: Option<(usize, u64)>,
 }
 
 impl CatCup {
@@ -324,6 +359,137 @@ impl CatCup {
             status: "Import a video to start your first CatCup project.".to_owned(),
             import_tx,
             import_rx,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            drag_origin: None,
+        }
+    }
+
+
+    fn snapshot(&self) -> EditorSnapshot {
+        EditorSnapshot {
+            clips: self.clips.clone(),
+            tracks: self.tracks.clone(),
+            selected_media: self.selected_media,
+            selected_clip: self.selected_clip,
+            playhead_ms: self.playhead_ms,
+            zoom: self.zoom,
+        }
+    }
+
+    fn push_undo_snapshot(&mut self, snapshot: EditorSnapshot) {
+        self.undo_stack.push(snapshot);
+        if self.undo_stack.len() > 80 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    fn push_undo(&mut self) {
+        let snapshot = self.snapshot();
+        self.push_undo_snapshot(snapshot);
+    }
+
+    fn undo(&mut self) {
+        if let Some(previous) = self.undo_stack.pop() {
+            self.redo_stack.push(self.snapshot());
+            self.restore_snapshot(previous);
+            self.status = "Undid the last timeline edit.".to_owned();
+        } else {
+            self.status = "Nothing to undo yet.".to_owned();
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.snapshot());
+            self.restore_snapshot(next);
+            self.status = "Redid the timeline edit.".to_owned();
+        } else {
+            self.status = "Nothing to redo yet.".to_owned();
+        }
+    }
+
+    fn restore_snapshot(&mut self, snapshot: EditorSnapshot) {
+        self.clips = snapshot.clips;
+        self.tracks = snapshot.tracks;
+        self.selected_media = snapshot.selected_media.filter(|i| *i < self.media.len());
+        self.selected_clip = snapshot.selected_clip.filter(|i| *i < self.clips.len());
+        self.playhead_ms = snapshot.playhead_ms;
+        self.zoom = snapshot.zoom.clamp(0.5, 2.5);
+    }
+
+    fn save_project(&mut self) {
+        let document = ProjectDocument {
+            schema_version: 1,
+            project_name: self.project_name.clone(),
+            media: self.media.iter().map(|asset| ProjectMedia {
+                name: asset.name.clone(),
+                path: asset.path.clone(),
+            }).collect(),
+            clips: self.clips.clone(),
+            tracks: self.tracks.clone(),
+            playhead_ms: self.playhead_ms,
+            zoom: self.zoom,
+            export: self.export.clone(),
+        };
+
+        let bytes = match serde_json::to_vec_pretty(&document) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Could not prepare project file: {error}");
+                return;
+            }
+        };
+
+        let sender = self.import_tx.clone();
+        let file_name = format!("{}.catcup", safe_file_stem(&self.project_name));
+        match FileDialog::new()
+            .set_title("Save CatCup project")
+            .set_file_name(file_name)
+            .set_mime_type("application/json")
+            .save_data(bytes, move |result| {
+                match result {
+                    Ok(Some(_saved_file)) => {
+                        let _ = sender.send(PickerMessage::ProjectSaved("Project saved.".to_owned()));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let _ = sender.send(PickerMessage::Failed(format!("Project save failed: {error}")));
+                    }
+                }
+            }) {
+            Ok(()) => self.status = "Choose where to save the .catcup project file.".to_owned(),
+            Err(error) => self.status = format!("Could not open project save dialog: {error}"),
+        }
+    }
+
+    fn open_project(&mut self) {
+        let sender = self.import_tx.clone();
+        match FileDialog::new()
+            .set_title("Open CatCup project")
+            .add_filter("CatCup project", &["catcup", "json"])
+            .pick_file(move |result| {
+                match result {
+                    Ok(Some(file)) => {
+                        let loaded = file.into_local_file()
+                            .map_err(|error| format!("Could not access project file: {error}"))
+                            .and_then(|local| {
+                                std::fs::read(local.path())
+                                    .map_err(|error| format!("Could not read project file: {error}"))
+                            })
+                            .and_then(|bytes| serde_json::from_slice::<ProjectDocument>(&bytes)
+                                .map_err(|error| format!("Invalid CatCup project file: {error}")));
+                        let _ = sender.send(PickerMessage::ProjectLoaded(loaded));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let _ = sender.send(PickerMessage::Failed(format!("Project picker failed: {error}")));
+                    }
+                }
+            }) {
+            Ok(()) => self.status = "Choose a .catcup project file.".to_owned(),
+            Err(error) => self.status = format!("Could not open project picker: {error}"),
         }
     }
 
@@ -373,13 +539,49 @@ impl CatCup {
                     self.media.push(ImportedMedia {
                         name: name.clone(),
                         path,
-                        _backing_file: backing_file,
+                        _backing_file: Some(backing_file),
                     });
                     self.selected_media = Some(self.media.len() - 1);
                     self.status = format!(
                         "Imported {name}. The file is accepted; codec probing and frame decoding are still to be connected."
                     );
                 }
+                PickerMessage::ProjectSaved(message) => {
+                    self.status = message;
+                }
+                PickerMessage::ProjectLoaded(result) => match result {
+                    Ok(document) if document.schema_version == 1 => {
+                        self.project_name = document.project_name;
+                        self.media = document.media.into_iter().map(|asset| ImportedMedia {
+                            name: asset.name,
+                            path: asset.path,
+                            _backing_file: None,
+                        }).collect();
+                        let missing = self.media.iter().filter(|asset| !asset.path.exists()).count();
+                        self.clips = document.clips.into_iter()
+                            .filter(|clip| clip.asset_index < self.media.len() && clip.track_index < document.tracks.len())
+                            .collect();
+                        self.tracks = if document.tracks.is_empty() {
+                            vec!["V2".to_owned(), "V1".to_owned(), "A1".to_owned()]
+                        } else {
+                            document.tracks
+                        };
+                        self.playhead_ms = document.playhead_ms;
+                        self.zoom = document.zoom.clamp(0.5, 2.5);
+                        self.export = document.export;
+                        self.selected_media = (!self.media.is_empty()).then_some(0);
+                        self.selected_clip = None;
+                        self.undo_stack.clear();
+                        self.redo_stack.clear();
+                        self.status = if missing == 0 {
+                            "Project opened. Media paths were restored; check that the source files remain available.".to_owned()
+                        } else {
+                            format!("Project opened, but {missing} source file(s) are missing. Re-import or relink those media files.")
+                        };
+                    }
+                    Ok(_) => self.status = "This CatCup project uses an unsupported project schema.".to_owned(),
+                    Err(error) => self.status = format!("Could not open project: {error}"),
+                },
                 PickerMessage::Failed(error) => {
                     self.status = error;
                 }
@@ -402,6 +604,7 @@ impl CatCup {
             return;
         }
 
+        self.push_undo();
         let start = self.timeline_end_ms();
         self.clips.push(TimelineClip {
             asset_index,
@@ -422,6 +625,7 @@ impl CatCup {
     fn remove_selected_clip(&mut self) {
         let Some(index) = self.selected_clip else { return };
         if index < self.clips.len() {
+            self.push_undo();
             self.clips.remove(index);
             self.selected_clip = None;
             self.status = "Removed the selected timeline segment.".to_owned();
@@ -451,6 +655,7 @@ impl CatCup {
             return;
         }
 
+        self.push_undo();
         self.clips[index].trim_out_ms = split_source_time;
         let right = TimelineClip {
             asset_index: original.asset_index,
@@ -499,6 +704,10 @@ impl CatCup {
                             .font(egui::TextStyle::Button),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("↶ Undo").clicked() { self.undo(); }
+                        if ui.button("↷ Redo").clicked() { self.redo(); }
+                        if ui.button("Open").clicked() { self.open_project(); }
+                        if ui.button("Save").clicked() { self.save_project(); }
                         if ui.add(egui::Button::new("Export  ↗").fill(PURPLE)).clicked() {
                             self.show_export_settings = true;
                         }
@@ -944,6 +1153,7 @@ impl CatCup {
                             let (lane, _) = ui.allocate_exact_size(Vec2::new(total_width, 42.0), Sense::hover());
                             ui.painter().rect_filled(lane, 4.0, Color32::from_rgb(13, 16, 25));
                             let mut clicked_clip = None;
+                            let mut dragged_clip: Option<(usize, f32)> = None;
 
                             for (clip_index, clip) in self.clips.iter().enumerate() {
                                 if clip.track_index != track_index { continue; }
@@ -965,8 +1175,22 @@ impl CatCup {
                                     FontId::proportional(10.0),
                                     Color32::WHITE,
                                 );
-                                let response = ui.interact(clip_rect, ui.id().with(("clip", clip_index)), Sense::click());
+                                let response = ui.interact(clip_rect, ui.id().with(("clip", clip_index)), Sense::click_and_drag());
                                 if response.clicked() { clicked_clip = Some(clip_index); }
+                                if response.drag_started() {
+                                    self.push_undo();
+                                    self.drag_origin = Some((clip_index, clip.timeline_start_ms));
+                                }
+                                if response.dragged() {
+                                    if let Some((_, origin_ms)) = self.drag_origin {
+                                        dragged_clip = Some((clip_index, response.drag_delta().x));
+                                        self.selected_clip = Some(clip_index);
+                                        let _ = origin_ms;
+                                    }
+                                }
+                                if response.drag_stopped() {
+                                    self.drag_origin = None;
+                                }
                             }
 
                             let playhead_x = lane.left() + self.playhead_ms as f32 / 1_000.0 * 34.0 * self.zoom;
@@ -974,6 +1198,21 @@ impl CatCup {
                                 [egui::pos2(playhead_x, lane.top()), egui::pos2(playhead_x, lane.bottom())],
                                 egui::Stroke::new(2.0, RED),
                             );
+                            if let Some((index, delta_x)) = dragged_clip {
+                                if let Some((origin_index, origin_ms)) = self.drag_origin {
+                                    if origin_index == index {
+                                        let delta_ms = (delta_x / (34.0 * self.zoom) * 1_000.0).round() as i64;
+                                        let new_start = if delta_ms >= 0 {
+                                            origin_ms.saturating_add(delta_ms as u64)
+                                        } else {
+                                            origin_ms.saturating_sub(delta_ms.unsigned_abs())
+                                        };
+                                        if let Some(clip) = self.clips.get_mut(index) {
+                                            clip.timeline_start_ms = new_start;
+                                        }
+                                    }
+                                }
+                            }
                             if let Some(index) = clicked_clip {
                                 self.selected_clip = Some(index);
                                 self.status = "Selected timeline segment.".to_owned();
@@ -984,10 +1223,12 @@ impl CatCup {
 
                 ui.horizontal(|ui| {
                     if ui.button("＋ Video track").clicked() {
+                        self.push_undo();
                         self.tracks.insert(self.tracks.len().saturating_sub(1), format!("V{}", self.tracks.len()));
                         self.status = "Added an empty video track.".to_owned();
                     }
                     if ui.button("＋ Audio track").clicked() {
+                        self.push_undo();
                         self.tracks.push(format!("A{}", self.tracks.iter().filter(|name| name.starts_with('A')).count() + 1));
                         self.status = "Added an empty audio track. Audio import and waveform processing are next.".to_owned();
                     }
@@ -1031,6 +1272,14 @@ impl eframe::App for CatCup {
                 });
             });
     }
+}
+
+fn safe_file_stem(value: &str) -> String {
+    let cleaned: String = value.chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+        .collect();
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() { "CatCup_Project".to_owned() } else { trimmed.to_owned() }
 }
 
 fn format_time(milliseconds: u64) -> String {
