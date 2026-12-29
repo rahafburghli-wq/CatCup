@@ -3240,9 +3240,9 @@ impl eframe::App for CatCup {
         self.receive_imports(ctx);
         self.autosave_if_due();
 
-        // Phones use a single-column touch layout; desktop keeps the full
-        // multi-panel workspace.
-        if ctx.screen_rect().width() <= 720.0 {
+        // Phones, including landscape orientation, use the touch-first
+        // editing workspace. Wider windows keep the resizable desktop panels.
+        if ctx.screen_rect().width() <= 960.0 {
             self.draw_mobile_ui(ctx);
         } else {
             self.draw_header(ctx);
