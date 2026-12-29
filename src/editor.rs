@@ -119,11 +119,11 @@ impl TimelineClip {
             return (self.position_x, self.position_y, self.scale, self.opacity);
         };
         if time_ms <= first.time_ms {
-            return (first.position_x, first.position_y, first.scale, first.opacity);
+            return (first.scale, first.position_x, first.position_y, first.opacity);
         }
         let Some(last) = frames.last() else { unreachable!() };
         if time_ms >= last.time_ms {
-            return (last.position_x, last.position_y, last.scale, last.opacity);
+            return (last.scale, last.position_x, last.position_y, last.opacity);
         }
         for pair in frames.windows(2) {
             let left = pair[0];
@@ -132,14 +132,14 @@ impl TimelineClip {
                 let span = right.time_ms.saturating_sub(left.time_ms).max(1) as f32;
                 let t = (time_ms.saturating_sub(left.time_ms) as f32 / span).clamp(0.0, 1.0);
                 return (
+                    lerp(left.scale, right.scale, t),
                     lerp(left.position_x, right.position_x, t),
                     lerp(left.position_y, right.position_y, t),
-                    lerp(left.scale, right.scale, t),
                     lerp(left.opacity, right.opacity, t),
                 );
             }
         }
-        (last.position_x, last.position_y, last.scale, last.opacity)
+        (last.scale, last.position_x, last.position_y, last.opacity)
     }
 }
 
@@ -1013,6 +1013,7 @@ impl CatCup {
 
         self.push_undo();
         self.clips[index].trim_out_ms = split_source_time;
+        self.clips[index].keyframes.retain(|frame| frame.time_ms <= self.playhead_ms.saturating_sub(original.timeline_start_ms));
         let right = TimelineClip {
             asset_index: original.asset_index,
             track_index: original.track_index,
@@ -1481,7 +1482,7 @@ impl CatCup {
             if let Some(texture) = self.preview_texture.as_ref() {
                 let transform = self.selected_clip.and_then(|index| self.clips.get(index))
                     .map(|clip| clip.transform_at(self.playhead_ms.saturating_sub(clip.timeline_start_ms)))
-                    .unwrap_or((0.0, 0.0, 1.0, 1.0));
+                    .unwrap_or((1.0, 0.0, 0.0, 1.0));
                 let image_size = rect.size() * transform.0.clamp(0.25, 2.0);
                 let image_center = rect.center() + Vec2::new(
                     transform.1 * rect.width(),
