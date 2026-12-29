@@ -362,7 +362,7 @@ pub struct CatCup {
     import_rx: Receiver<PickerMessage>,
     undo_stack: Vec<EditorSnapshot>,
     redo_stack: Vec<EditorSnapshot>,
-    drag_origin: Option<(usize, u64)>,
+    drag_origin: Option<(usize, u64, usize)>,
     media_storage_dir: PathBuf,
     player: Option<Player>,
     player_asset_index: Option<usize>,
@@ -1435,7 +1435,8 @@ impl CatCup {
                             let (lane, _) = ui.allocate_exact_size(Vec2::new(total_width, 42.0), Sense::hover());
                             ui.painter().rect_filled(lane, 4.0, Color32::from_rgb(13, 16, 25));
                             let mut clicked_clip = None;
-                            let mut dragged_clip: Option<(usize, f32)> = None;
+                            let mut dragged_clip: Option<(usize, f32, f32)> = None;
+                            let mut end_drag = false;
                             let mut start_undo_drag = false;
 
                             for (clip_index, clip) in self.clips.iter().enumerate() {
@@ -1464,17 +1465,17 @@ impl CatCup {
                                 if response.clicked() { clicked_clip = Some(clip_index); }
                                 if response.drag_started() {
                                     start_undo_drag = true;
-                                    self.drag_origin = Some((clip_index, clip.timeline_start_ms));
+                                    self.drag_origin = Some((clip_index, clip.timeline_start_ms, clip.track_index));
                                 }
                                 if response.dragged() {
-                                    if let Some((_, origin_ms)) = self.drag_origin {
-                                        dragged_clip = Some((clip_index, response.drag_delta().x));
+                                    if self.drag_origin.is_some() {
+                                        let delta = response.drag_delta();
+                                        dragged_clip = Some((clip_index, delta.x, delta.y));
                                         self.selected_clip = Some(clip_index);
-                                        let _ = origin_ms;
                                     }
                                 }
                                 if response.drag_stopped() {
-                                    self.drag_origin = None;
+                                    end_drag = true;
                                 }
                             }
 
@@ -1486,20 +1487,35 @@ impl CatCup {
                             if start_undo_drag {
                                 self.push_undo();
                             }
-                            if let Some((index, delta_x)) = dragged_clip {
-                                if let Some((origin_index, origin_ms)) = self.drag_origin {
+                            if let Some((index, delta_x, delta_y)) = dragged_clip {
+                                if let Some((origin_index, origin_ms, origin_track)) = self.drag_origin {
                                     if origin_index == index {
                                         let delta_ms = (delta_x / (34.0 * self.zoom) * 1_000.0).round() as i64;
-                                        let new_start = if delta_ms >= 0 {
+                                        let unsnapped = if delta_ms >= 0 {
                                             origin_ms.saturating_add(delta_ms as u64)
                                         } else {
                                             origin_ms.saturating_sub(delta_ms.unsigned_abs())
                                         };
+                                        let new_start = ((unsnapped + 50) / 100) * 100;
+                                        let is_audio = self.media.get(self.clips[index].asset_index)
+                                            .map(|asset| asset.kind == MediaAssetKind::Audio).unwrap_or(false);
+                                        let eligible: Vec<usize> = self.tracks.iter().enumerate()
+                                            .filter(|(_, name)| name.starts_with(if is_audio { 'A' } else { 'V' }))
+                                            .map(|(track, _)| track)
+                                            .collect();
+                                        let current_order = eligible.iter().position(|track| *track == origin_track).unwrap_or(0);
+                                        let requested = (current_order as i32 + (delta_y / 46.0).round() as i32)
+                                            .clamp(0, eligible.len().saturating_sub(1) as i32) as usize;
+                                        let new_track = eligible.get(requested).copied().unwrap_or(origin_track);
                                         if let Some(clip) = self.clips.get_mut(index) {
                                             clip.timeline_start_ms = new_start;
+                                            clip.track_index = new_track;
                                         }
                                     }
                                 }
+                            }
+                            if end_drag {
+                                self.drag_origin = None;
                             }
                             if let Some(index) = clicked_clip {
                                 self.selected_clip = Some(index);
