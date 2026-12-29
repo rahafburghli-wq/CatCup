@@ -634,7 +634,7 @@ impl CatCup {
                                         ui.selectable_value(&mut self.export.audio_codec, codec, codec.label());
                                     }
                                 });
-                            if !is_audio_only {
+                            if self.export.audio_codec != AudioCodec::Pcm {
                                 ui.add(egui::Slider::new(&mut self.export.audio_bitrate_kbps, 64..=512)
                                     .text("Audio bitrate").suffix(" kbps"));
                             }
@@ -672,15 +672,22 @@ impl CatCup {
 
         if apply_settings {
             self.show_export_settings = false;
+            let profile_details = if self.export.format.is_video() {
+                format!(
+                    "{} • {} FPS • {}",
+                    self.export.format.label(),
+                    self.export.fps,
+                    if self.export.resolution == ResolutionPreset::Custom {
+                        format!("{}×{}", self.export.custom_width, self.export.custom_height)
+                    } else {
+                        self.export.resolution.label().to_owned()
+                    }
+                )
+            } else {
+                format!("{} • audio only", self.export.format.label())
+            };
             self.status = format!(
-                "Export profile set: {} • {} FPS • {}. Rendering is not connected yet.",
-                self.export.format.label(),
-                self.export.fps,
-                if self.export.resolution == ResolutionPreset::Custom {
-                    format!("{}×{}", self.export.custom_width, self.export.custom_height)
-                } else {
-                    self.export.resolution.label().to_owned()
-                }
+                "Export profile set: {profile_details}. Rendering is not connected yet."
             );
         } else {
             self.show_export_settings = open;
