@@ -51,3 +51,10 @@ intent_filter = [{ actions = ["android.intent.action.MAIN"], categories = ["andr
 [[package.metadata.android.application.activity.meta_data]]
 name = "android.app.lib_name"
 value = "catcup"
+ 
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+debug = 0
