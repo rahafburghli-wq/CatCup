@@ -1154,6 +1154,7 @@ impl CatCup {
                             ui.painter().rect_filled(lane, 4.0, Color32::from_rgb(13, 16, 25));
                             let mut clicked_clip = None;
                             let mut dragged_clip: Option<(usize, f32)> = None;
+                            let mut start_undo_drag = false;
 
                             for (clip_index, clip) in self.clips.iter().enumerate() {
                                 if clip.track_index != track_index { continue; }
@@ -1178,7 +1179,7 @@ impl CatCup {
                                 let response = ui.interact(clip_rect, ui.id().with(("clip", clip_index)), Sense::click_and_drag());
                                 if response.clicked() { clicked_clip = Some(clip_index); }
                                 if response.drag_started() {
-                                    self.push_undo();
+                                    start_undo_drag = true;
                                     self.drag_origin = Some((clip_index, clip.timeline_start_ms));
                                 }
                                 if response.dragged() {
@@ -1198,6 +1199,9 @@ impl CatCup {
                                 [egui::pos2(playhead_x, lane.top()), egui::pos2(playhead_x, lane.bottom())],
                                 egui::Stroke::new(2.0, RED),
                             );
+                            if start_undo_drag {
+                                self.push_undo();
+                            }
                             if let Some((index, delta_x)) = dragged_clip {
                                 if let Some((origin_index, origin_ms)) = self.drag_origin {
                                     if origin_index == index {
