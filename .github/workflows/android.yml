@@ -44,12 +44,20 @@ jobs:
         run: cargo install cargo-apk2 --locked
 
       - name: Build CatCup APK
-        run: cargo apk2 build --target aarch64-linux-android --lib --release
+        run: cargo apk2 build --target aarch64-linux-android --lib
+
+      - name: Collect CatCup APK
+        run: |
+          mkdir -p artifacts
+          APK="$(find target -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          cp "$APK" artifacts/CatCup-debug.apk
+          echo "Built APK: $APK"
 
       - name: Upload CatCup APK
         uses: actions/upload-artifact@v4
         with:
-          name: CatCup-Android-APK
-          path: target/release/apk/*.apk
+          name: CatCup-Android-debug-APK
+          path: artifacts/CatCup-debug.apk
           if-no-files-found: error
           retention-days: 14
