@@ -1268,10 +1268,10 @@ impl CatCup {
                             .desired_width(82.0)
                             .font(egui::TextStyle::Button),
                     );
-                    if ui.add_sized([30.0, 38.0], egui::Button::new("↶")).clicked() { self.undo(); }
-                    if ui.add_sized([30.0, 38.0], egui::Button::new("↷")).clicked() { self.redo(); }
-                    if ui.add_sized([42.0, 38.0], egui::Button::new("Save")).clicked() { self.save_project(); }
-                    if ui.add_sized([54.0, 38.0], egui::Button::new("Open")).clicked() { self.open_project(); }
+                    if ui.add_sized([40.0, 38.0], egui::Button::new("Save")).clicked() { self.save_project(); }
+                    if ui.add_sized([52.0, 38.0], egui::Button::new("Export")).clicked() {
+                        self.mobile_tab = MobileTab::Export;
+                    }
                 });
             });
 
@@ -1334,13 +1334,10 @@ impl CatCup {
         });
         self.draw_preview(ui);
 
-        ui.horizontal(|ui| {
-            if ui.add_sized([ui.available_width() * 0.48, 42.0], egui::Button::new("＋ Add media").fill(PURPLE)).clicked() {
-                self.mobile_tab = MobileTab::Media;
-            }
-            if ui.add_sized([ui.available_width(), 42.0], egui::Button::new("Timeline")).clicked() {
-                self.status = "Your timeline is below the preview.".to_owned();
-            }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("＋ Add media").clicked() { self.mobile_tab = MobileTab::Media; }
+            if ui.button("↶ Undo").clicked() { self.undo(); }
+            if ui.button("↷ Redo").clicked() { self.redo(); }
         });
 
         ui.add_space(10.0);
@@ -1604,6 +1601,16 @@ impl CatCup {
                         ui.selectable_value(&mut self.export.resolution, preset, preset.label());
                     }
                 });
+            if self.export.resolution == ResolutionPreset::Custom {
+                ui.horizontal(|ui| {
+                    ui.label("Width");
+                    ui.add(egui::DragValue::new(&mut self.export.custom_width).range(16..=7680).suffix(" px"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Height");
+                    ui.add(egui::DragValue::new(&mut self.export.custom_height).range(16..=7680).suffix(" px"));
+                });
+            }
             egui::ComboBox::from_id_salt("mobile_export_fps")
                 .selected_text(format!("{} FPS", self.export.fps))
                 .width(ui.available_width())
