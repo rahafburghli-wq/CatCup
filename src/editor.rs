@@ -98,6 +98,16 @@ struct TimelineClip {
     opacity: f32,
     #[serde(default)]
     keyframes: Vec<TransformKeyframe>,
+    #[serde(default)]
+    chroma_key_strength: f32,
+    #[serde(default)]
+    crop_left: f32,
+    #[serde(default)]
+    crop_right: f32,
+    #[serde(default)]
+    crop_top: f32,
+    #[serde(default)]
+    crop_bottom: f32,
 }
 
 impl TimelineClip {
@@ -555,12 +565,12 @@ impl CatCup {
             .map(|clip| (
                 clip.brightness, clip.contrast, clip.saturation,
                 clip.fade_in_ms, clip.fade_out_ms,
-                clip.trim_in_ms, clip.trim_out_ms,
+                clip.trim_in_ms, clip.trim_out_ms, clip.chroma_key_strength,
             ));
         if let Some(VideoFrame::Bgra { width, height, bgra, pts }) = frame {
             if self.last_preview_pts != Some(pts) && width > 0 && height > 0 {
-                let (brightness, contrast, saturation, fade_in_ms, fade_out_ms, trim_in_ms, trim_out_ms) =
-                    effect_settings.unwrap_or((0.0, 1.0, 1.0, 0, 0, 0, u64::MAX));
+                let (brightness, contrast, saturation, fade_in_ms, fade_out_ms, trim_in_ms, trim_out_ms, chroma_key_strength) =
+                    effect_settings.unwrap_or((0.0, 1.0, 1.0, 0, 0, 0, u64::MAX, 0.0));
                 let source_ms = pts.as_millis().min(u64::MAX as u128) as u64;
                 let clip_local_ms = source_ms.saturating_sub(trim_in_ms);
                 let remaining_ms = trim_out_ms.saturating_sub(source_ms);
@@ -582,7 +592,11 @@ impl CatCup {
                     let red = adjust(r, luma, saturation).clamp(0.0, 255.0) as u8;
                     let green = adjust(g, luma, saturation).clamp(0.0, 255.0) as u8;
                     let blue = adjust(b, luma, saturation).clamp(0.0, 255.0) as u8;
-                    rgba.extend_from_slice(&[red, green, blue, pixel[3]]);
+                    let green_excess = (g - r.max(b) - 30.0).max(0.0) / 180.0;
+                    let alpha = (pixel[3] as f32
+                        * (1.0 - green_excess.clamp(0.0, 1.0) * chroma_key_strength.clamp(0.0, 1.0)))
+                        .clamp(0.0, 255.0) as u8;
+                    rgba.extend_from_slice(&[red, green, blue, alpha]);
                 }
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [width as usize, height as usize],
@@ -964,6 +978,11 @@ impl CatCup {
             position_y: 0.0,
             opacity: 1.0,
             keyframes: Vec::new(),
+            chroma_key_strength: 0.0,
+            crop_left: 0.0,
+            crop_right: 0.0,
+            crop_top: 0.0,
+            crop_bottom: 0.0,
         });
         self.selected_clip = Some(self.clips.len() - 1);
         self.playhead_ms = start;
@@ -1044,6 +1063,11 @@ impl CatCup {
                     scale: frame.scale,
                     opacity: frame.opacity,
                 }).collect(),
+            chroma_key_strength: original.chroma_key_strength,
+            crop_left: original.crop_left,
+            crop_right: original.crop_right,
+            crop_top: original.crop_top,
+            crop_bottom: original.crop_bottom,
         };
         self.clips.insert(index + 1, right);
         self.selected_clip = Some(index + 1);
@@ -1415,6 +1439,13 @@ impl CatCup {
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.position_x, -0.5..=0.5).text("Position X")).changed();
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.position_y, -0.5..=0.5).text("Position Y")).changed();
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.opacity, 0.0..=1.0).text("Opacity")).changed();
+                    ui.label(RichText::new("Crop / mask").color(CYAN).strong());
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.crop_left, 0.0..=0.45).text("Crop left")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.crop_right, 0.0..=0.45).text("Crop right")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.crop_top, 0.0..=0.45).text("Crop top")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.crop_bottom, 0.0..=0.45).text("Crop bottom")).changed();
+                    ui.label(RichText::new("Green-screen key").color(CYAN).strong());
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.chroma_key_strength, 0.0..=1.0).text("Key strength")).changed();
                     ui.label(RichText::new("Animation keyframes").color(CYAN).strong());
                     if ui.button("＋ Add / update keyframe here").clicked() {
                         let frame = TransformKeyframe {
@@ -1480,9 +1511,12 @@ impl CatCup {
                 .map(|asset| asset.name.clone());
 
             if let Some(texture) = self.preview_texture.as_ref() {
-                let transform = self.selected_clip.and_then(|index| self.clips.get(index))
-                    .map(|clip| clip.transform_at(self.playhead_ms.saturating_sub(clip.timeline_start_ms)))
-                    .unwrap_or((1.0, 0.0, 0.0, 1.0));
+                let (transform, crop) = self.selected_clip.and_then(|index| self.clips.get(index))
+                    .map(|clip| (
+                        clip.transform_at(self.playhead_ms.saturating_sub(clip.timeline_start_ms)),
+                        (clip.crop_left, clip.crop_top, 1.0 - clip.crop_right, 1.0 - clip.crop_bottom),
+                    ))
+                    .unwrap_or(((1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)));
                 let image_size = rect.size() * transform.0.clamp(0.25, 2.0);
                 let image_center = rect.center() + Vec2::new(
                     transform.1 * rect.width(),
@@ -1493,7 +1527,10 @@ impl CatCup {
                 preview_painter.image(
                     texture.id(),
                     image_rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(crop.0.clamp(0.0, 0.45), crop.1.clamp(0.0, 0.45)),
+                        egui::pos2(crop.2.clamp(0.55, 1.0), crop.3.clamp(0.55, 1.0)),
+                    ),
                     Color32::from_rgba_unmultiplied(255, 255, 255, (transform.3.clamp(0.0, 1.0) * 255.0) as u8),
                 );
                 if let Some(clip) = self.selected_clip.and_then(|index| self.clips.get(index)) {
