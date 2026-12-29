@@ -1,84 +1,60 @@
 # CatCup
 
-**CatCup is a free, Android-first video editor written in Rust.** The goal is to combine a fast mobile editing workflow with the precision of a professional multi-track editor.
+**CatCup 0.2.0-rc.1 — Android preview release candidate**
 
-This repository is being migrated to a Rust-only application using **eframe 0.31**. The Android app uses NativeActivity; there is no Kotlin or Java application layer.
+CatCup is a free, local-first video editor built in Rust. This release candidate focuses on an Android-first, CapCut-inspired editing workspace with an always-visible preview, a multi-lane timeline and a lower tool dock.
 
-## Current milestone
+> **Release status:** the Android package builds and passes APK alignment/signature verification. This is not yet a complete public release: the multi-track render/compositing pipeline, final video/audio exporter, and several advanced/AI engines are still unfinished. See [RELEASE_STATUS.md](RELEASE_STATUS.md) for an honest feature checklist.
 
-The editor now has additional working foundations:
+## Included in this candidate
 
-- A Rust-native media playback pipeline via `alhazen-core`, using Android MediaCodec when available on the device and a BGRA frame output for the egui preview.
-- Source duration and dimensions are detected when a preview player opens successfully.
-- Playback and pause controls use the media player instead of being purely visual placeholders.
-- Project save/open uses `.catcup` project documents containing the timeline, track layout, keyframes, clip effects, playhead, zoom, media references and export preferences.
-- Local autosave recovery restores the most recent editing session after restarting CatCup; Ctrl+Z and Ctrl+Y shortcuts are available for editing history.
-- Imported media is copied into CatCup's private app storage so project references do not rely on temporary picker-cache files.
-- Basic timeline undo/redo and drag-to-reposition clips.
+- Phone-first editor workspace: persistent video preview, timeline lanes, compact project header, undo/redo, save and tool dock.
+- Media import for video, photos and audio using Android's document picker. Selected source media is copied to CatCup's private storage.
+- Rust media preview through `alhazen-core`, using Android MediaCodec when the source/decoder combination supports it.
+- Multiple video/audio track rows, clip selection, split, delete, duplicate, copy/paste, copy/paste style, track reassignment, touch timeline repositioning with 100 ms snapping, sequence index, timeline bookmarks and favorite layers.
+- Clip settings for trim-in/out, speed, volume, mute, fades, brightness, contrast, saturation, crop, green-screen key strength, scale, position, opacity and transform keyframes.
+- Text/caption overlays with size and position controls, gradient fill, outline and drop shadow; emoji stickers; basic color looks.
+- Project autosave/recovery, `.catcup` project open/save, and undo/redo history.
+- Export profile controls for MP4/MKV/MOV/WebM/AVI/GIF and MP3/WAV, output resolution, custom dimensions, 30/60/90/120/240 FPS, codecs, bitrate, quality, audio sample rate and channels.
 
+## Important limitations
 
-The Rust workspace currently includes:
+- **Export does not render a finished file yet.** Export settings are stored, but the final compositor, multi-track audio mixer, encoder and output hand-off still need to be completed. The export action is deliberately disabled rather than pretending a file was produced.
+- The preview is currently a selected-source preview; it is not a finished real-time composite of every overlapping timeline layer.
+- Multi-track audio editing is not a final mixer. Imported audio can be organized as a layer, and selected-source playback can be previewed, but auto-ducking, cross-talk separation, pitch control, stereo balance and enhanced voice processing are not implemented.
+- Automatic captions/transcription, HSL masks, advanced transitions, shape dissolve, time-stretch quality processing, an infinite canvas and the AI generation tools are not yet integrated.
+- AI avatars, script-to-video, voice cloning, beauty retouch, smart talking cut, generative removal, generative media and AI assistant/Skills require separate models or services. No AI provider, AI-credit balance or paid-credit system is connected in this build.
+- This CI workflow currently produces an ARM64 Android APK only. It has not been device-tested by the maintainers on a range of Android phones, and it does not provide a Windows ARM64 package.
+- Projects refer to media copied into CatCup's app-private storage. A `.catcup` project file alone does not bundle the original media for moving to another device.
 
-- An eframe-based editing workspace with a dark CatCup theme.
-- Android-native video selection using the system media picker. The desktop picker also lists a wide range of containers and video extensions: MP4, M4V, MOV, AVI, MKV, WebM, WMV, FLV, 3GP, MPEG, TS, MTS, MXF, VOB, OGV, and additional formats.
-- Video and audio media copied into CatCup-managed local storage for project reuse.
-- Separate audio importing for common formats, with clips placed on audio lanes.
-- Actual playback compatibility depends on the container, codec and decoder available to the device; the media engine selects Android MediaCodec when it can and reports unsupported inputs.
-- A multi-lane timeline model with video and audio track rows.
-- An Export Settings panel with 30/60/90/120/240 FPS choices, landscape/portrait/square resolution presets and custom dimensions.
-- Export format choices for MP4, MKV, MOV, WebM, AVI, GIF, and audio-only MP3/WAV.
-- Video/audio codec selection, automatic/hardware/software encoder preference, quality, bitrate, sample rate, channel layout, filename, and audio inclusion controls.
-- Add-to-timeline, clip selection, segment trimming controls, split-at-playhead, delete, horizontal/vertical clip movement and 100 ms snapping.
-- Per-clip speed, volume and mute controls, plus preview-side brightness, contrast, saturation, fade-in/fade-out, text overlays, crop masks, green-screen keying, scale/position/opacity and animated transform keyframes.
-- A Rust desktop entry point for development and UI iteration.
-- A cargo-apk2 workflow that builds an Android APK for ARM64.
+## Installable Android build
 
-**The multi-clip compositor, audio mixer and export/encoding engine are still unfinished.** Playback currently previews a selected source clip; per-clip color, fade, speed, volume, crop, chroma-key, transform, text and keyframe controls are applied to that preview, not to a completed output file. Overlapping clips are not yet composited together. Export settings are configurable, but Start export remains disabled until a real render pipeline is integrated. A `.catcup` project file stores references to media copied into CatCup's private storage; to move a project to another device, transfer the referenced media files too.
+Open the [latest successful CatCup Android workflow](https://github.com/rahafburghli-wq/CatCup/actions/workflows/android.yml), open its successful run, then download the `CatCup-Android-APK` artifact.
 
-## Technology
+The APK is an ARM64 Android package. Its CI build is signed so Android can install it, but the default fallback signer is temporary. **A new build made with a different temporary key cannot update an installation signed by an earlier temporary key.** Back up project/media files before uninstalling an older build.
 
-- Rust 2021
-- eframe / egui 0.31
-- Android NativeActivity via winit
-- robius-file-picker for native video import
-- cargo-apk2 for APK packaging
-- Android minimum API level 26
+For update-compatible release signing, configure these repository Actions secrets:
 
-## Build for desktop
+- `CATCUP_RELEASE_KEYSTORE_BASE64`: base64-encoded persistent release keystore.
+- `CATCUP_RELEASE_KEYSTORE_PASSWORD`: keystore password.
 
-Install Rust stable, then run:
+The keystore must contain the intended signing key. Never commit the keystore or its password to the repository. When these secrets are present, CI uses the same keystore; otherwise it creates a temporary, masked CI key for test artifacts.
 
-```bash
-cargo run --bin catcup-desktop
-```
+## Build locally
 
-## Build Android APK
-
-Install the Android NDK, add the ARM64 Android Rust target, and install cargo-apk2:
+Install Rust stable, the Android SDK/NDK, the `aarch64-linux-android` Rust target and `cargo-apk2`:
 
 ```bash
 rustup target add aarch64-linux-android
 cargo install cargo-apk2 --locked
-cargo apk2 build --target aarch64-linux-android --lib
+cargo apk2 build --target aarch64-linux-android --lib --release
 ```
 
-This creates a debug-signed APK for device testing. A separately signed release build will require a private release keystore configured through protected CI secrets; do not commit signing keys to the repository.
-
-GitHub Actions builds the Android debug APK on pushes and pull requests to `main`, and uploads it as the `CatCup-Android-debug-APK` workflow artifact.
-
-## Roadmap
-
-1. **Media foundation:** duration/codec probing and hardware-accelerated video preview.
-2. **Render engine:** non-destructive trim, multi-clip composition and MP4 export.
-3. **Timeline editing:** drag-and-drop clip placement, ripple editing, snapping, undo/redo and project save/restore.
-4. **Motion graphics:** keyframes, bezier curves, transforms, masks, transitions and compositing.
-5. **Audio:** multi-track audio, waveform generation, voiceover, mixing and audio effects.
-6. **Creative tools:** color grading, LUTs, chroma key, subtitles and optional AI-assisted tools.
+The package uses Android NativeActivity, has a minimum Android API level of 26, and includes the ARM64 native library.
 
 ## Product principles
 
-- Core editing and exporting should be free.
-- No forced watermark.
-- Local-first editing; media stays on the device unless the user chooses to share it.
-- Optimize for a broad range of Android phones, not only flagship devices.
-- No fake controls: features are marked as planned until their engine is implemented.
+- Core editing should remain free, with no forced watermark.
+- Keep user media local unless the user explicitly exports or shares it.
+- Do not show fake controls as completed features.
+- Optimize for a broad range of Android devices, not just one phone.

@@ -40,36 +40,37 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
           echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
-      - name: Create temporary CI signing key
+      - name: Configure APK signing key
         shell: bash
+        env:
+          CATCUP_RELEASE_KEYSTORE_BASE64: ${{ secrets.CATCUP_RELEASE_KEYSTORE_BASE64 }}
+          CATCUP_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.CATCUP_RELEASE_KEYSTORE_PASSWORD }}
         run: |
-          PASS="$(openssl rand -hex 24)"
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/catcup-release.keystore" \
-            -storepass "$PASS" \
-            -keypass "$PASS" \
-            -alias catcup-ci \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=CatCup CI, OU=Development, O=CatCup, C=US"
-          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/catcup-release.keystore" >> "$GITHUB_ENV"
+          KEYSTORE="$RUNNER_TEMP/catcup-release.keystore"
+          if [[ -n "$CATCUP_RELEASE_KEYSTORE_BASE64" && -n "$CATCUP_RELEASE_KEYSTORE_PASSWORD" ]]; then
+            printf '%s' "$CATCUP_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+            PASS="$CATCUP_RELEASE_KEYSTORE_PASSWORD"
+            echo "::add-mask::$PASS"
+            keytool -list -keystore "$KEYSTORE" -storepass "$PASS" >/dev/null
+            echo "Using the configured persistent CatCup signing key."
+          else
+            PASS="$(openssl rand -hex 24)"
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -storepass "$PASS" \
+              -keypass "$PASS" \
+              -alias catcup-ci \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CatCup CI, OU=Development, O=CatCup, C=US"
+            echo "::warning::No persistent release key configured. This APK is a test build and will not be update-compatible with a differently signed build."
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$KEYSTORE" >> "$GITHUB_ENV"
           echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
 
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --locked
 
-      - name: Diagnose Android resources
-        continue-on-error: true
-        shell: bash
-        run: |
-          echo "Resource files:"
-          find android-res-clean -maxdepth 4 -type f -print
-          file android-res-clean/drawable/ic_launcher_original.png || true
-          file android-res-clean/drawable-nodpi/ic_launcher.png || true
-          mkdir -p "$RUNNER_TEMP/aapt-diagnostic"
-          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -n1)"
-          echo "Using $AAPT2"
-          "$AAPT2" version
-          "$AAPT2" compile -v -o "$RUNNER_TEMP/aapt-diagnostic/resources" --dir android-res-clean || true
       - name: Build optimized CatCup APK
         run: cargo apk2 build --target aarch64-linux-android --lib --release
 
