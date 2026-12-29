@@ -1,58 +1,67 @@
 # CatCup
 
-CatCup is a free, Android-first video editor project. The goal is to combine a quick social-video workflow with the deeper control of a professional timeline editor.
+**CatCup is a free, Android-first video editor written in Rust.** The goal is to combine a fast mobile editing workflow with the precision of a professional multi-track editor.
 
-## Current milestone: 0.1.0
+This repository is being migrated to a Rust-only application using **eframe 0.31**. The Android app uses NativeActivity; there is no Kotlin or Java application layer.
 
-The first Android editing slice is now in the repository:
+## Current milestone
 
-- Import a local video through Android's document picker.
-- Preview the selected video with Media3 ExoPlayer.
-- Set trim-in and trim-out points.
-- Export the selected range as an MP4 with Media3 Transformer.
-- Save completed exports to the device's Movies/CatCup folder.
-- No watermark is added by CatCup.
+The Rust workspace currently includes:
 
-This is an early foundation, not a finished CapCut/Premiere replacement. Multi-track editing, project save/restore, transitions, keyframes, effects, audio mixing, captions and AI tools are planned future milestones.
+- An eframe-based editing workspace with a dark CatCup theme.
+- Android-native video selection using the system media picker.
+- Imported media held as local files for the duration of the editing session.
+- A multi-lane timeline model with video and audio track rows.
+- Add-to-timeline, clip selection, segment trimming controls, split-at-playhead and delete actions.
+- A Rust desktop entry point for development and UI iteration.
+- A cargo-apk2 workflow that builds an Android APK for ARM64.
 
-## Android project
+**The preview decoder, source-duration probing, audio processing and actual MP4 render/export engine are not connected yet.** The current timeline creates an editable 8-second draft segment because source metadata has not been wired in. The UI labels these limitations rather than pretending playback or export already works.
 
-- Kotlin + Jetpack Compose
-- Android Gradle Plugin 9.4.1
-- Gradle 9.6.0
-- JDK 17
-- Android SDK 36
-- Media3 1.11.2 (ExoPlayer, UI and Transformer)
-- Minimum Android version: API 26
+## Technology
 
-## Build
+- Rust 2021
+- eframe / egui 0.31
+- Android NativeActivity via winit
+- robius-file-picker for native video import
+- cargo-apk2 for APK packaging
+- Android minimum API level 26
 
-With JDK 17, Android SDK 36 and Gradle 9.6.0 installed:
+## Build for desktop
+
+Install Rust stable, then run:
 
 ```bash
-gradle --no-daemon :app:assembleDebug
+cargo run --bin catcup-desktop
 ```
 
-The debug APK is produced at:
+## Build Android APK
 
+Install the Android NDK, add the ARM64 Android Rust target, and install cargo-apk2:
+
+```bash
+rustup target add aarch64-linux-android
+cargo install cargo-apk2 --locked
+cargo apk2 build --target aarch64-linux-android --lib --release
 ```
-app/build/outputs/apk/debug/app-debug.apk
-```
 
-GitHub Actions also builds the debug APK on pushes and pull requests to `main`, and uploads it as a workflow artifact.
+The APK is written to `target/release/apk/`.
 
-## Product principles
-
-- Essential editing and exporting should remain free.
-- No forced watermark.
-- Local-first editing; media stays on the device unless a user explicitly chooses to share it.
-- Optimize for a wide range of Android phones, not just flagship devices.
-- Build real editing operations before adding decorative controls.
+GitHub Actions builds the Android APK on pushes and pull requests to `main`, and uploads it as a workflow artifact.
 
 ## Roadmap
 
-1. **Core timeline:** multiple video, image, text and audio tracks; split, ripple delete, snapping and undo/redo.
-2. **Motion:** keyframes, bezier curves, transforms, masks and motion blur.
-3. **Creative tools:** transitions, color grading, LUTs, chroma key, audio mixing and subtitles.
-4. **AI tools:** optional on-device captions and cleanup tools where device performance allows.
-5. **Release quality:** project persistence, crash recovery, device testing, export presets and signed release builds.
+1. **Media foundation:** duration/codec probing and hardware-accelerated video preview.
+2. **Render engine:** non-destructive trim, multi-clip composition and MP4 export.
+3. **Timeline editing:** drag-and-drop clip placement, ripple editing, snapping, undo/redo and project save/restore.
+4. **Motion graphics:** keyframes, bezier curves, transforms, masks, transitions and compositing.
+5. **Audio:** multi-track audio, waveform generation, voiceover, mixing and audio effects.
+6. **Creative tools:** color grading, LUTs, chroma key, subtitles and optional AI-assisted tools.
+
+## Product principles
+
+- Core editing and exporting should be free.
+- No forced watermark.
+- Local-first editing; media stays on the device unless the user chooses to share it.
+- Optimize for a broad range of Android phones, not only flagship devices.
+- No fake controls: features are marked as planned until their engine is implemented.
