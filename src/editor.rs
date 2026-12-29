@@ -502,6 +502,88 @@ impl CatCup {
 
 
 
+    fn project_document(&self) -> ProjectDocument {
+        ProjectDocument {
+            schema_version: 1,
+            project_name: self.project_name.clone(),
+            media: self.media.iter().map(|asset| ProjectMedia {
+                name: asset.name.clone(),
+                path: asset.path.clone(),
+                duration_ms: asset.duration_ms,
+                kind: asset.kind,
+            }).collect(),
+            clips: self.clips.clone(),
+            tracks: self.tracks.clone(),
+            playhead_ms: self.playhead_ms,
+            zoom: self.zoom,
+            export: self.export.clone(),
+        }
+    }
+
+    fn restore_project_document(&mut self, document: ProjectDocument) {
+        if document.schema_version != 1 {
+            self.status = "This CatCup project uses an unsupported project schema.".to_owned();
+            return;
+        }
+        self.project_name = document.project_name;
+        self.media = document.media.into_iter().map(|asset| ImportedMedia {
+            name: asset.name,
+            path: asset.path,
+            duration_ms: asset.duration_ms,
+            kind: asset.kind,
+            _backing_file: None,
+        }).collect();
+        let missing = self.media.iter().filter(|asset| !asset.path.exists()).count();
+        let track_count = document.tracks.len();
+        self.clips = document.clips.into_iter()
+            .filter(|clip| clip.asset_index < self.media.len() && clip.track_index < track_count)
+            .collect();
+        self.tracks = if document.tracks.is_empty() {
+            vec!["V2".to_owned(), "V1".to_owned(), "A1".to_owned()]
+        } else {
+            document.tracks
+        };
+        self.playhead_ms = document.playhead_ms;
+        self.zoom = document.zoom.clamp(0.5, 2.5);
+        self.export = document.export;
+        self.selected_media = (!self.media.is_empty()).then_some(0);
+        self.selected_clip = None;
+        self.player = None;
+        self.player_asset_index = None;
+        self.preview_texture = None;
+        self.last_preview_pts = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.is_dirty = false;
+        self.status = if missing == 0 {
+            "Project opened. Media paths were restored.".to_owned()
+        } else {
+            format!("Project opened, but {missing} source file(s) are missing. Re-import or relink those media files.")
+        };
+    }
+
+    fn autosave_if_due(&mut self) {
+        if !self.is_dirty || self.last_autosave.elapsed() < Duration::from_secs(10) {
+            return;
+        }
+        match serde_json::to_vec(&self.project_document()) {
+            Ok(bytes) => match std::fs::write(&self.autosave_path, bytes) {
+                Ok(()) => {
+                    self.last_autosave = Instant::now();
+                    self.is_dirty = false;
+                }
+                Err(error) => {
+                    self.status = format!("Autosave failed: {error}");
+                    self.last_autosave = Instant::now();
+                }
+            },
+            Err(error) => {
+                self.status = format!("Autosave could not prepare project data: {error}");
+                self.last_autosave = Instant::now();
+            }
+        }
+    }
+
     fn start_preview(&mut self) {
         let clip = self.selected_clip.and_then(|index| self.clips.get(index).cloned());
         let asset_index = clip.as_ref().map(|clip| clip.asset_index).or(self.selected_media);
