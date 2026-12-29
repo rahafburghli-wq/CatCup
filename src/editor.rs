@@ -1257,42 +1257,56 @@ impl CatCup {
 
     fn draw_mobile_ui(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("catcup_mobile_header")
-            .exact_height(54.0)
+            .exact_height(50.0)
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("✦").size(24.0).color(PURPLE).strong());
-                    ui.label(RichText::new("CatCup").size(19.0).strong());
+                    ui.label(RichText::new("CatCup").size(18.0).strong());
                     ui.add(
                         egui::TextEdit::singleline(&mut self.project_name)
-                            .desired_width(82.0)
+                            .desired_width(92.0)
                             .font(egui::TextStyle::Button),
                     );
-                    if ui.add_sized([40.0, 38.0], egui::Button::new("Save")).clicked() { self.save_project(); }
-                    if ui.add_sized([52.0, 38.0], egui::Button::new("Export")).clicked() {
-                        self.mobile_tab = MobileTab::Export;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_sized([58.0, 36.0], egui::Button::new(
+                            RichText::new("Export").strong()
+                        ).fill(PURPLE)).clicked() {
+                            self.mobile_tab = MobileTab::Export;
+                        }
+                        if ui.add_sized([48.0, 36.0], egui::Button::new("Save")).clicked() {
+                            self.save_project();
+                        }
+                    });
                 });
             });
 
         egui::TopBottomPanel::bottom("catcup_mobile_navigation")
-            .exact_height(62.0)
+            .exact_height(70.0)
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| {
                 egui::ScrollArea::horizontal()
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.horizontal_centered(|ui| {
-                            for tab in [
-                                MobileTab::Edit, MobileTab::Media, MobileTab::Audio,
-                                MobileTab::Text, MobileTab::Adjust, MobileTab::Export,
-                            ] {
+                            let tools = [
+                                (MobileTab::Edit, "✂", "Edit"),
+                                (MobileTab::Media, "▧", "Media"),
+                                (MobileTab::Audio, "♫", "Audio"),
+                                (MobileTab::Text, "T", "Text"),
+                                (MobileTab::Adjust, "◐", "Adjust"),
+                                (MobileTab::Export, "↑", "Export"),
+                            ];
+                            for (tab, symbol, label) in tools {
                                 let selected = self.mobile_tab == tab;
+                                let color = if selected { TEXT } else { MUTED };
                                 let button = egui::Button::new(
-                                    RichText::new(tab.label()).size(12.0).strong()
+                                    RichText::new(format!("{symbol}\n{label}"))
+                                        .size(11.0)
+                                        .color(color)
+                                        .strong()
                                 )
-                                .fill(if selected { PURPLE } else { PANEL_ALT })
-                                .min_size(Vec2::new(60.0, 44.0));
+                                .fill(if selected { PANEL_HI } else { PANEL })
+                                .min_size(Vec2::new(58.0, 58.0));
                                 if ui.add(button).clicked() {
                                     self.mobile_tab = tab;
                                 }
@@ -1302,7 +1316,7 @@ impl CatCup {
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(10.0))
+            .frame(egui::Frame::new().fill(BG).inner_margin(8.0))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -1315,71 +1329,201 @@ impl CatCup {
                             MobileTab::Adjust => self.draw_mobile_adjust(ui),
                             MobileTab::Export => self.draw_mobile_export(ui),
                         }
-                        ui.add_space(12.0);
-                        ui.separator();
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("●").color(GREEN).size(9.0));
                             ui.label(RichText::new(self.status.as_str()).size(10.0).color(MUTED));
                         });
                     });
             });
-    }
-
-    fn draw_mobile_edit(&mut self, ui: &mut egui::Ui) {
+    }    fn draw_mobile_edit(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Preview");
+            ui.label(RichText::new("Preview").size(13.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("{} clips", self.clips.len())).size(11.0).color(MUTED));
+                ui.label(RichText::new(format!("{} clips", self.clips.len())).size(10.0).color(MUTED));
             });
         });
         self.draw_preview(ui);
 
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("＋ Add media").clicked() { self.mobile_tab = MobileTab::Media; }
-            if ui.button("↶ Undo").clicked() { self.undo(); }
-            if ui.button("↷ Redo").clicked() { self.redo(); }
+        ui.horizontal(|ui| {
+            if ui.add_sized([42.0, 34.0], egui::Button::new("↶")).clicked() {
+                self.undo();
+            }
+            if ui.add_sized([42.0, 34.0], egui::Button::new("↷")).clicked() {
+                self.redo();
+            }
+            ui.label(RichText::new("Undo / Redo").size(10.0).color(MUTED));
+            ui.separator();
+            if ui.button("＋ Add media").clicked() {
+                self.mobile_tab = MobileTab::Media;
+            }
         });
 
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.heading("Timeline");
-            ui.label(RichText::new(format_time(self.playhead_ms)).color(CYAN).monospace());
-        });
-        let max_time = self.timeline_end_ms().max(30_000);
-        ui.add(
-            egui::Slider::new(&mut self.playhead_ms, 0..=max_time)
-                .show_value(false)
-                .text("Playhead"),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("＋ Add").clicked() { self.add_selected_to_timeline(); }
-            if ui.button("✂ Split").clicked() { self.split_selected_clip(); }
-            if ui.button("Delete").clicked() { self.remove_selected_clip(); }
-        });
+        ui.add_space(6.0);
+        egui::Frame::new()
+            .fill(PANEL)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Timeline").size(14.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format_time(self.playhead_ms)).color(CYAN).monospace());
+                    });
+                });
+
+                let max_time = self.timeline_end_ms().max(10_000);
+                let pixels_per_second = 42.0 * self.zoom.clamp(0.5, 2.5);
+                let viewport_width = (ui.available_width() - 46.0).max(260.0);
+                let timeline_width = ((max_time as f32 / 1_000.0) * pixels_per_second + 70.0)
+                    .max(viewport_width)
+                    .min(6_000.0);
+                let total_seconds = (max_time as f32 / 1_000.0).ceil() as usize;
+
+                egui::ScrollArea::horizontal()
+                    .id_salt("catcup_mobile_timeline_scroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_space(44.0);
+                            let (ruler, _) = ui.allocate_exact_size(
+                                Vec2::new(timeline_width, 23.0),
+                                Sense::hover(),
+                            );
+                            ui.painter().rect_filled(ruler, 3.0, PANEL_ALT);
+                            for second in 0..=total_seconds {
+                                let x = ruler.left() + second as f32 * pixels_per_second;
+                                if x <= ruler.right() {
+                                    ui.painter().line_segment(
+                                        [egui::pos2(x, ruler.top() + 11.0), egui::pos2(x, ruler.bottom())],
+                                        egui::Stroke::new(1.0, MUTED),
+                                    );
+                                    if second % 2 == 0 {
+                                        ui.painter().text(
+                                            egui::pos2(x + 3.0, ruler.top() + 1.0),
+                                            Align2::LEFT_TOP,
+                                            format!("{second}s"),
+                                            FontId::proportional(9.0),
+                                            MUTED,
+                                        );
+                                    }
+                                }
+                            }
+                        });
+
+                        for track_index in 0..self.tracks.len() {
+                            let track_name = self.tracks[track_index].clone();
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    [40.0, 44.0],
+                                    egui::Button::new(RichText::new(track_name.as_str()).size(10.0).strong())
+                                        .fill(PANEL_ALT),
+                                );
+                                let (lane, _) = ui.allocate_exact_size(
+                                    Vec2::new(timeline_width, 44.0),
+                                    Sense::hover(),
+                                );
+                                let painter = ui.painter_at(lane);
+                                painter.rect_filled(lane, 4.0, Color32::from_rgb(12, 14, 20));
+
+                                for clip_index in 0..self.clips.len() {
+                                    let clip = self.clips[clip_index].clone();
+                                    if clip.track_index != track_index {
+                                        continue;
+                                    }
+                                    let start_x = clip.timeline_start_ms as f32 / 1_000.0 * pixels_per_second;
+                                    let clip_width = (clip.duration_ms() as f32 / 1_000.0 * pixels_per_second)
+                                        .max(58.0);
+                                    if start_x > timeline_width || start_x + clip_width < 0.0 {
+                                        continue;
+                                    }
+                                    let clip_rect = egui::Rect::from_min_size(
+                                        egui::pos2(lane.left() + start_x + 2.0, lane.top() + 3.0),
+                                        Vec2::new((clip_width - 4.0).max(20.0), 38.0),
+                                    );
+                                    let kind = self.media.get(clip.asset_index)
+                                        .map(|asset| asset.kind)
+                                        .unwrap_or(MediaAssetKind::Video);
+                                    let base_color = match kind {
+                                        MediaAssetKind::Video => Color32::from_rgb(51, 91, 124),
+                                        MediaAssetKind::Audio => Color32::from_rgb(103, 73, 139),
+                                        MediaAssetKind::Image => Color32::from_rgb(58, 112, 93),
+                                    };
+                                    let selected = self.selected_clip == Some(clip_index);
+                                    let fill = if selected { Color32::from_rgb(65, 126, 164) } else { base_color };
+                                    painter.rect_filled(clip_rect, 5.0, fill);
+                                    painter.rect_stroke(
+                                        clip_rect,
+                                        5.0,
+                                        egui::Stroke::new(
+                                            if selected { 2.0 } else { 1.0 },
+                                            if selected { Color32::WHITE } else { PANEL_HI },
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    if clip_rect.width() > 50.0 {
+                                        let name = self.media.get(clip.asset_index)
+                                            .map(|asset| asset.name.chars().take(18).collect::<String>())
+                                            .unwrap_or_else(|| "Missing media".to_owned());
+                                        painter.text(
+                                            clip_rect.center(),
+                                            Align2::CENTER_CENTER,
+                                            name,
+                                            FontId::proportional(9.0),
+                                            Color32::WHITE,
+                                        );
+                                    }
+
+                                    let response = ui.interact(
+                                        clip_rect,
+                                        ui.id().with(("catcup_mobile_clip", clip_index)),
+                                        Sense::click(),
+                                    );
+                                    if response.clicked() {
+                                        self.selected_clip = Some(clip_index);
+                                        self.selected_media = Some(clip.asset_index);
+                                        self.playhead_ms = clip.timeline_start_ms;
+                                        self.status = "Selected timeline clip.".to_owned();
+                                    }
+                                }
+
+                                let playhead_x = lane.left()
+                                    + self.playhead_ms as f32 / 1_000.0 * pixels_per_second;
+                                if playhead_x >= lane.left() && playhead_x <= lane.right() {
+                                    painter.line_segment(
+                                        [egui::pos2(playhead_x, lane.top()), egui::pos2(playhead_x, lane.bottom())],
+                                        egui::Stroke::new(2.0, RED),
+                                    );
+                                }
+                            });
+                        }
+                    });
+
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_sized([58.0, 36.0], egui::Button::new("＋ Add")).clicked() {
+                        self.add_selected_to_timeline();
+                    }
+                    if ui.add_sized([62.0, 36.0], egui::Button::new("✂ Split")).clicked() {
+                        self.split_selected_clip();
+                    }
+                    if ui.add_sized([68.0, 36.0], egui::Button::new("Delete")).clicked() {
+                        self.remove_selected_clip();
+                    }
+                    if ui.add_sized([68.0, 36.0], egui::Button::new("Speed")).clicked() {
+                        self.mobile_tab = MobileTab::Adjust;
+                    }
+                    if ui.add_sized([62.0, 36.0], egui::Button::new("Trim")).clicked() {
+                        self.mobile_tab = MobileTab::Adjust;
+                    }
+                });
+            });
 
         if self.clips.is_empty() {
-            ui.add_space(8.0);
-            ui.label(RichText::new("Your timeline is empty. Import a video or photo, select it, then tap Add.").color(MUTED));
-        } else {
-            for index in 0..self.clips.len() {
-                let clip = &self.clips[index];
-                let name = self.media.get(clip.asset_index)
-                    .map(|asset| asset.name.clone())
-                    .unwrap_or_else(|| "Missing media".to_owned());
-                let label = format!("{}   {}   •   {}", if self.selected_clip == Some(index) { "✓" } else { "▰" }, name, format_time(clip.duration_ms()));
-                if ui.add_sized([ui.available_width(), 42.0],
-                    egui::Button::new(label).fill(if self.selected_clip == Some(index) { PANEL_HI } else { PANEL_ALT })
-                ).clicked() {
-                    self.selected_clip = Some(index);
-                    self.selected_media = Some(clip.asset_index);
-                    self.playhead_ms = clip.timeline_start_ms;
-                    self.status = "Clip selected. Press Play when you're ready to preview it.".to_owned();
-                }
-            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("Import a video or photo, then tap Add to place it on the timeline.")
+                .size(11.0).color(MUTED));
         }
-    }
-
-    fn draw_mobile_media(&mut self, ui: &mut egui::Ui) {
+    }    fn draw_mobile_media(&mut self, ui: &mut egui::Ui) {
         ui.heading("Add media");
         ui.label(RichText::new("Bring videos, photos and sound into your project.").size(11.0).color(MUTED));
         let button_width = ((ui.available_width() - 16.0) / 3.0).max(80.0);
