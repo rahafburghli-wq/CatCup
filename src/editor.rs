@@ -43,14 +43,16 @@ impl Default for MediaAssetKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum MobileTab { Edit, Audio, Text, Effects, Overlay, Captions, Filters, Media, Export }
+enum MobileTab { Home, Edit, Audio, Text, Stickers, Effects, Overlay, Captions, Filters, Media, Export }
 
 impl MobileTab {
     fn label(self) -> &'static str {
         match self {
+            Self::Home => "Home",
             Self::Edit => "Edit",
             Self::Audio => "Audio",
             Self::Text => "Text",
+            Self::Stickers => "Stickers",
             Self::Effects => "Effects",
             Self::Overlay => "Overlay",
             Self::Captions => "Captions",
@@ -62,9 +64,11 @@ impl MobileTab {
 
     fn icon(self) -> &'static str {
         match self {
+            Self::Home => "⌂",
             Self::Edit => "✂",
             Self::Audio => "♫",
             Self::Text => "T",
+            Self::Stickers => "☺",
             Self::Effects => "✧",
             Self::Overlay => "▧",
             Self::Captions => "▤",
@@ -73,8 +77,7 @@ impl MobileTab {
             Self::Export => "⇧",
         }
     }
-}
-struct ImportedMedia {
+}struct ImportedMedia {
     name: String,
     path: PathBuf,
     duration_ms: Option<u64>,
@@ -484,6 +487,7 @@ pub struct CatCup {
     player: Option<Player>,
     player_asset_index: Option<usize>,
     preview_texture: Option<egui::TextureHandle>,
+    preview_aspect: f32,
     last_preview_pts: Option<Duration>,
 }
 
@@ -519,10 +523,11 @@ impl CatCup {
             autosave_path,
             last_autosave: Instant::now(),
             is_dirty: false,
-            mobile_tab: MobileTab::Edit,
+            mobile_tab: MobileTab::Home,
             player: None,
             player_asset_index: None,
             preview_texture: None,
+            preview_aspect: 16.0 / 9.0,
             last_preview_pts: None,
         };
 
@@ -530,6 +535,7 @@ impl CatCup {
             if let Ok(document) = serde_json::from_slice::<ProjectDocument>(&bytes) {
                 if document.schema_version == 1 {
                     app.restore_project_document(document);
+                    app.mobile_tab = MobileTab::Edit;
                     app.status = "Recovered the last autosaved CatCup project.".to_owned();
                 }
             }
@@ -901,6 +907,7 @@ impl CatCup {
         // activity and gives us a normal local-file handle for the decoder.
         let result = FileDialog::new()
             .set_title("Import video into CatCup")
+            .set_mime_type("video/*")
             .add_filter("Video files", VIDEO_EXTENSIONS)
             .pick_file(move |result| match result {
                 Ok(Some(file)) => {
@@ -949,6 +956,7 @@ impl CatCup {
         let media_storage_dir = self.media_storage_dir.clone();
         let result = FileDialog::new()
             .set_title("Import photo into CatCup")
+            .set_mime_type("image/*")
             .add_filter("Image files", IMAGE_EXTENSIONS)
             .pick_file(move |result| match result {
                 Ok(Some(file)) => {
@@ -986,6 +994,7 @@ impl CatCup {
         let media_storage_dir = self.media_storage_dir.clone();
         let result = FileDialog::new()
             .set_title("Import audio into CatCup")
+            .set_mime_type("audio/*")
             .add_filter("Audio files", AUDIO_EXTENSIONS)
             .pick_file(move |result| match result {
                 Ok(Some(file)) => {
@@ -1032,12 +1041,18 @@ impl CatCup {
                         _backing_file: Some(backing_file),
                     });
                     self.selected_media = Some(self.media.len() - 1);
+                    self.selected_clip = None;
+                    self.mobile_tab = MobileTab::Edit;
                     self.is_dirty = true;
+                    self.add_selected_to_timeline();
                     self.status = match kind {
-                        MediaAssetKind::Video => format!("Imported {name}. Select it and press Play to preview."),
-                        MediaAssetKind::Audio => format!("Imported audio {name}. Add it to an audio lane to preview it."),
-                        MediaAssetKind::Image => format!("Imported photo {name}. Select it and press Play to view it."),
+                        MediaAssetKind::Video => format!("Added {name} to the video timeline. Tap Play to preview."),
+                        MediaAssetKind::Audio => format!("Added {name} to the audio timeline."),
+                        MediaAssetKind::Image => format!("Added {name} as a 5-second photo clip."),
                     };
+                    if kind == MediaAssetKind::Image {
+                        self.start_preview();
+                    }
                 }
                 PickerMessage::ProjectSaved(message) => {
                     self.status = message;
@@ -1056,6 +1071,7 @@ impl CatCup {
                                 image,
                                 egui::TextureOptions::LINEAR,
                             ));
+                            self.preview_aspect = width as f32 / height.max(1) as f32;
                             self.player = None;
                             self.player_asset_index = Some(asset_index);
                             self.is_playing = false;
@@ -1082,6 +1098,7 @@ impl CatCup {
                                 self.is_dirty = true;
                             }
                             if let Some((width, height)) = player.video_size() {
+                                self.preview_aspect = width as f32 / height.max(1) as f32;
                                 self.status = format!("Preview ready • {width}×{height} • Android/device decoder selected automatically.");
                             } else {
                                 self.status = "Media opened. Audio-only sources have no video preview.".to_owned();
@@ -1271,14 +1288,96 @@ impl CatCup {
         self.selected_clip.and_then(|index| self.clips.get_mut(index))
     }
 
+    fn draw_mobile_home(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(BG).inner_margin(18.0))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("CatCup").size(30.0).strong());
+                            ui.label(RichText::new("✦").size(19.0).color(PURPLE));
+                        });
+                        ui.label(RichText::new("Your video studio").size(13.0).color(MUTED));
+                        ui.add_space(24.0);
+
+                        ui.label(RichText::new("Create").size(16.0).strong());
+                        ui.add_space(8.0);
+                        if ui.add_sized(
+                            [ui.available_width(), 82.0],
+                            egui::Button::new(
+                                RichText::new("＋   New project\nImport videos and start editing")
+                                    .size(16.0).strong()
+                            ).fill(PURPLE)
+                        ).clicked() {
+                            self.import_video();
+                        }
+
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let w = ((ui.available_width() - 12.0) / 2.0).max(110.0);
+                            if ui.add_sized([w, 64.0],
+                                egui::Button::new("▧\nEdit photo").fill(PANEL_ALT)
+                            ).clicked() {
+                                self.import_image();
+                            }
+                            if ui.add_sized([w, 64.0],
+                                egui::Button::new("♫\nImport audio").fill(PANEL_ALT)
+                            ).clicked() {
+                                self.import_audio();
+                            }
+                        });
+
+                        ui.add_space(22.0);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Recent projects").size(16.0).strong());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Open project").clicked() {
+                                    self.open_project();
+                                }
+                            });
+                        });
+
+                        if !self.clips.is_empty() || !self.media.is_empty() {
+                            ui.add_space(8.0);
+                            if ui.add_sized(
+                                [ui.available_width(), 58.0],
+                                egui::Button::new(
+                                    format!("▶   Continue editing   ·   {} clips", self.clips.len())
+                                ).fill(PANEL_ALT)
+                            ).clicked() {
+                                self.mobile_tab = MobileTab::Edit;
+                            }
+                        } else {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Your saved edits will appear here.\nStart a project above to import media from your phone.")
+                                .size(12.0).color(MUTED));
+                        }
+
+                        ui.add_space(18.0);
+                        ui.label(RichText::new("Free editing tools").size(13.0).strong().color(MUTED));
+                        ui.label(RichText::new("Trim · Audio · Text · Effects · Filters · Overlays")
+                            .size(11.0).color(MUTED));
+                    });
+            });
+    }
+
     fn draw_mobile_ui(&mut self, ctx: &egui::Context) {
+        if self.mobile_tab == MobileTab::Home {
+            self.draw_mobile_home(ctx);
+            return;
+        }
+
         egui::TopBottomPanel::top("catcup_mobile_header")
             .exact_height(48.0)
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    if ui.add_sized([32.0, 36.0], egui::Button::new("×").fill(PANEL)).clicked() {
-                        self.mobile_tab = MobileTab::Edit;
+                    if ui.add_sized([32.0, 36.0], egui::Button::new("‹").fill(PANEL)).clicked() {
+                        self.mobile_tab = MobileTab::Home;
                     }
                     ui.label(RichText::new("CatCup").size(17.0).strong());
                     ui.label(RichText::new(self.project_name.as_str()).size(9.0).color(MUTED));
@@ -1319,8 +1418,8 @@ impl CatCup {
                         ui.horizontal_centered(|ui| {
                             for tab in [
                                 MobileTab::Edit, MobileTab::Audio, MobileTab::Text,
-                                MobileTab::Effects, MobileTab::Overlay,
-                                MobileTab::Captions, MobileTab::Filters,
+                                MobileTab::Stickers, MobileTab::Overlay,
+                                MobileTab::Effects, MobileTab::Filters, MobileTab::Captions,
                             ] {
                                 let selected = self.mobile_tab == tab;
                                 ui.vertical_centered(|ui| {
@@ -1352,9 +1451,11 @@ impl CatCup {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         match self.mobile_tab {
+                            MobileTab::Home => self.draw_mobile_home(ctx),
                             MobileTab::Edit => self.draw_mobile_edit(ui),
                             MobileTab::Audio => self.draw_mobile_audio(ui),
                             MobileTab::Text => self.draw_mobile_text(ui),
+                            MobileTab::Stickers => self.draw_mobile_stickers(ui),
                             MobileTab::Effects => self.draw_mobile_adjust(ui),
                             MobileTab::Overlay => self.draw_mobile_overlay(ui),
                             MobileTab::Captions => self.draw_mobile_captions(ui),
@@ -1452,8 +1553,13 @@ impl CatCup {
                                     }
                                 }
                                 if items.is_empty() {
-                                    ui.label(RichText::new(if is_audio_track { "＋ Add audio" } else { "＋ Add clip" })
-                                        .size(10.0).color(MUTED));
+                                    if is_audio_track {
+                                        if ui.small_button("＋ Add audio").clicked() {
+                                            self.import_audio();
+                                        }
+                                    } else if ui.small_button("＋ Add clip").clicked() {
+                                        self.mobile_tab = MobileTab::Media;
+                                    }
                                 }
                             });
                         });
@@ -1723,6 +1829,39 @@ impl CatCup {
         if changed {
             self.push_undo_snapshot(before);
             self.last_preview_pts = None;
+        }
+    }
+
+    fn draw_mobile_stickers(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Stickers");
+        ui.label(RichText::new("Choose a sticker to place over the selected clip.")
+            .size(11.0).color(MUTED));
+        let stickers = ["❤️", "⭐", "✨", "🔥", "😂", "🎉", "🐱", "🌈", "💯", "☀️", "🌙", "💜"];
+        let mut chosen: Option<&'static str> = None;
+        ui.horizontal_wrapped(|ui| {
+            for sticker in stickers {
+                if ui.add_sized([64.0, 58.0],
+                    egui::Button::new(RichText::new(sticker).size(27.0)).fill(PANEL_ALT)
+                ).clicked() {
+                    chosen = Some(sticker);
+                }
+            }
+        });
+        let before = self.snapshot();
+        if let Some(sticker) = chosen {
+            if let Some(clip) = self.selected_clip_mut() {
+                if !clip.overlay_text.is_empty() { clip.overlay_text.push(' '); }
+                clip.overlay_text.push_str(sticker);
+                self.push_undo_snapshot(before);
+                self.last_preview_pts = None;
+            } else {
+                self.status = "Select a video or photo clip before adding a sticker.".to_owned();
+            }
+        }
+        if let Some(clip) = self.selected_clip_mut() {
+            ui.add_space(8.0);
+            ui.add(egui::Slider::new(&mut clip.overlay_size, 18.0..=100.0).text("Sticker size"));
+            ui.add(egui::Slider::new(&mut clip.overlay_y, -0.4..=0.4).text("Vertical position"));
         }
     }
 
@@ -2280,10 +2419,12 @@ impl CatCup {
         self.update_preview_frame(ui.ctx());
         if self.is_playing { ui.ctx().request_repaint_after(Duration::from_millis(16)); }
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("PREVIEW").size(10.0).color(MUTED).strong());
             let available = ui.available_size();
-            let width = available.x.min(820.0).max(280.0);
-            let height = (width * 9.0 / 16.0).min((available.y - 54.0).max(150.0));
+            let aspect = self.preview_aspect.clamp(0.35, 2.5);
+            let max_height = (available.y * 0.52).clamp(180.0, 360.0);
+            let max_width = available.x.min(820.0).max(220.0);
+            let width = max_width.min(max_height * aspect);
+            let height = width / aspect;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
             ui.painter().rect_filled(rect, 12.0, Color32::from_rgb(3, 5, 10));
             ui.painter().rect_stroke(
@@ -2629,7 +2770,11 @@ impl eframe::App for CatCup {
 
 fn copy_media_to_storage(source: &std::path::Path, storage_dir: &std::path::Path, original_name: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(storage_dir).map_err(|error| error.to_string())?;
-    let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("media");
+    let extension = std::path::Path::new(original_name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .or_else(|| source.extension().and_then(|value| value.to_str()))
+        .unwrap_or("media");
     let stem = safe_file_stem(original_name);
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
