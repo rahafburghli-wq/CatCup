@@ -30,11 +30,24 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "m1v", "mpv", "mjpeg", "mjpg", "dv", "y4m", "ivf", "h264", "264",
     "h265", "265", "hevc", "av1", "nut",
 ];
+const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "aac", "m4a", "flac", "wav", "ogg", "oga", "opus", "aiff", "aif",
+    "alac", "mid", "midi", "wma", "amr",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum MediaAssetKind { Video, Audio }
+
+impl Default for MediaAssetKind {
+    fn default() -> Self { Self::Video }
+}
 
 struct ImportedMedia {
     name: String,
     path: PathBuf,
     duration_ms: Option<u64>,
+    #[serde(default)]
+    kind: MediaAssetKind,
     _backing_file: Option<LocalFile>,
 }
 
@@ -45,6 +58,12 @@ struct TimelineClip {
     timeline_start_ms: u64,
     trim_in_ms: u64,
     trim_out_ms: u64,
+    #[serde(default = "default_speed")]
+    speed: f32,
+    #[serde(default = "default_volume")]
+    volume: f32,
+    #[serde(default)]
+    muted: bool,
 }
 
 impl TimelineClip {
@@ -62,6 +81,8 @@ struct ProjectMedia {
     name: String,
     path: PathBuf,
     duration_ms: Option<u64>,
+    #[serde(default)]
+    kind: MediaAssetKind,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,10 +108,10 @@ struct EditorSnapshot {
 }
 
 enum PickerMessage {
-    Imported(String, PathBuf, LocalFile),
+    Imported(String, PathBuf, LocalFile, MediaAssetKind),
     ProjectLoaded(Result<ProjectDocument, String>),
     ProjectSaved(String),
-    PlaybackOpened(Result<(usize, Player, u64), String>),
+    PlaybackOpened(Result<(usize, Player, u64, f32, f32, bool), String>),
     Failed(String),
 }
 
@@ -395,6 +416,9 @@ impl CatCup {
             return;
         };
         let start_ms = clip.as_ref().map(|clip| clip.trim_in_ms).unwrap_or(0);
+        let speed = clip.as_ref().map(|clip| clip.speed).unwrap_or(1.0);
+        let volume = clip.as_ref().map(|clip| clip.volume).unwrap_or(1.0);
+        let muted = clip.as_ref().map(|clip| clip.muted).unwrap_or(false);
         if asset_index >= self.media.len() {
             self.status = "The selected media is missing from the media library.".to_owned();
             return;
@@ -403,6 +427,9 @@ impl CatCup {
         if self.player_asset_index == Some(asset_index) {
             if let Some(player) = self.player.as_ref() {
                 player.seek(Duration::from_millis(start_ms));
+                player.set_speed(speed as f64);
+                player.set_volume(volume);
+                player.set_muted(muted);
                 player.play();
                 self.is_playing = true;
                 self.status = "Preview playing.".to_owned();
@@ -420,7 +447,7 @@ impl CatCup {
         self.status = "Opening the Rust media decoder…".to_owned();
         std::thread::spawn(move || {
             let result = crate::media_engine::open_player(path, (1280, 720))
-                .map(|player| (asset_index, player, start_ms));
+                .map(|player| (asset_index, player, start_ms, speed, volume, muted));
             let _ = sender.send(PickerMessage::PlaybackOpened(result));
         });
     }
@@ -542,6 +569,7 @@ impl CatCup {
                 name: asset.name.clone(),
                 path: asset.path.clone(),
                 duration_ms: asset.duration_ms,
+                kind: asset.kind,
             }).collect(),
             clips: self.clips.clone(),
             tracks: self.tracks.clone(),
@@ -625,7 +653,7 @@ impl CatCup {
                             let copied_path = copy_media_to_storage(local_file.path(), &media_storage_dir, &name);
                             match copied_path {
                                 Ok(path) => {
-                                    let _ = sender.send(PickerMessage::Imported(name, path, local_file));
+                                    let _ = sender.send(PickerMessage::Imported(name, path, local_file, MediaAssetKind::Video));
                                 }
                                 Err(error) => {
                                     let _ = sender.send(PickerMessage::Failed(format!("Could not copy imported media into CatCup storage: {error}")));
@@ -654,16 +682,54 @@ impl CatCup {
         }
     }
 
+    fn import_audio(&mut self) {
+        let sender = self.import_tx.clone();
+        let media_storage_dir = self.media_storage_dir.clone();
+        let result = FileDialog::new()
+            .set_title("Import audio into CatCup")
+            .add_filter("Audio files", AUDIO_EXTENSIONS)
+            .pick_file(move |result| match result {
+                Ok(Some(file)) => {
+                    let name = file.file_name().unwrap_or("Imported audio").to_owned();
+                    match file.into_local_file() {
+                        Ok(local_file) => {
+                            match copy_media_to_storage(local_file.path(), &media_storage_dir, &name) {
+                                Ok(path) => {
+                                    let _ = sender.send(PickerMessage::Imported(name, path, local_file, MediaAssetKind::Audio));
+                                }
+                                Err(error) => {
+                                    let _ = sender.send(PickerMessage::Failed(format!("Could not copy imported audio into CatCup storage: {error}")));
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            let _ = sender.send(PickerMessage::Failed(format!("Could not access selected audio: {error}")));
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = sender.send(PickerMessage::Failed(format!("Audio picker failed: {error}")));
+                }
+            });
+        if let Err(error) = result {
+            self.status = format!("Could not open audio picker: {error}");
+        } else {
+            self.status = "Choose an audio file from your device.".to_owned();
+        }
+    }
+
     fn receive_imports(&mut self, ctx: &egui::Context) {
         let mut received_any = false;
         while let Ok(message) = self.import_rx.try_recv() {
             received_any = true;
             match message {
-                PickerMessage::Imported(name, path, backing_file) => {
+                PickerMessage::Imported(name, path, backing_file, kind) => {
                     self.media.push(ImportedMedia {
                         name: name.clone(),
                         path,
                         duration_ms: None,
+                        kind,
                         _backing_file: Some(backing_file),
                     });
                     self.selected_media = Some(self.media.len() - 1);
@@ -675,7 +741,7 @@ impl CatCup {
                     self.status = message;
                 }
                 PickerMessage::PlaybackOpened(result) => match result {
-                    Ok((asset_index, player, start_ms)) => {
+                    Ok((asset_index, player, start_ms, speed, volume, muted)) => {
                         if asset_index >= self.media.len() {
                             self.status = "The selected media is no longer in this project.".to_owned();
                         } else {
@@ -690,6 +756,9 @@ impl CatCup {
                             if start_ms > 0 {
                                 player.seek(Duration::from_millis(start_ms));
                             }
+                            player.set_speed(speed as f64);
+                            player.set_volume(volume);
+                            player.set_muted(muted);
                             player.play();
                             self.player = Some(player);
                             self.player_asset_index = Some(asset_index);
@@ -709,6 +778,7 @@ impl CatCup {
                             name: asset.name,
                             path: asset.path,
                             duration_ms: asset.duration_ms,
+                            kind: asset.kind,
                             _backing_file: None,
                         }).collect();
                         let missing = self.media.iter().filter(|asset| !asset.path.exists()).count();
@@ -764,16 +834,36 @@ impl CatCup {
 
         self.push_undo();
         let start = self.timeline_end_ms();
+        let track_index = match self.media[asset_index].kind {
+            MediaAssetKind::Video => self.tracks.iter().position(|track| track.starts_with('V'))
+                .unwrap_or(1.min(self.tracks.len().saturating_sub(1))),
+            MediaAssetKind::Audio => {
+                if let Some(index) = self.tracks.iter().position(|track| track.starts_with('A')) {
+                    index
+                } else {
+                    let next = self.tracks.iter().filter(|track| track.starts_with('A')).count() + 1;
+                    self.tracks.push(format!("A{next}"));
+                    self.tracks.len() - 1
+                }
+            }
+        };
         self.clips.push(TimelineClip {
             asset_index,
-            track_index: 1.min(self.tracks.len().saturating_sub(1)),
+            track_index,
             timeline_start_ms: start,
             trim_in_ms: 0,
             trim_out_ms: self.media[asset_index].duration_ms.unwrap_or(DEFAULT_CLIP_LENGTH_MS).max(MIN_CLIP_MS),
+            speed: 1.0,
+            volume: 1.0,
+            muted: false,
         });
         self.selected_clip = Some(self.clips.len() - 1);
         self.playhead_ms = start;
-        self.status = if self.media[asset_index].duration_ms.is_some() { "Added media using its detected source duration.".to_owned() } else { "Added an 8-second draft segment. Play the source once to detect its true duration.".to_owned() };
+        self.status = match self.media[asset_index].kind {
+            MediaAssetKind::Audio => "Added audio clip to the audio track. Press Play to preview it.".to_owned(),
+            MediaAssetKind::Video if self.media[asset_index].duration_ms.is_some() => "Added video using its detected source duration.".to_owned(),
+            MediaAssetKind::Video => "Added an 8-second draft segment. Play the source once to detect its true duration.".to_owned(),
+        };
     }
 
     fn timeline_end_ms(&self) -> u64 {
@@ -821,6 +911,9 @@ impl CatCup {
             timeline_start_ms: self.playhead_ms,
             trim_in_ms: split_source_time,
             trim_out_ms: original.trim_out_ms,
+            speed: original.speed,
+            volume: original.volume,
+            muted: original.muted,
         };
         self.clips.insert(index + 1, right);
         self.selected_clip = Some(index + 1);
@@ -1070,9 +1163,14 @@ impl CatCup {
             .show(ctx, |ui| {
                 ui.heading("Media");
                 ui.label(RichText::new("PROJECT ASSETS").size(9.0).color(MUTED).strong());
-                if ui.add(egui::Button::new("＋ Import video").fill(PANEL_ALT)).clicked() {
-                    self.import_video();
-                }
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new("＋ Video").fill(PANEL_ALT)).clicked() {
+                        self.import_video();
+                    }
+                    if ui.add(egui::Button::new("＋ Audio").fill(PANEL_ALT)).clicked() {
+                        self.import_audio();
+                    }
+                });
                 ui.add_space(8.0);
 
                 if self.media.is_empty() {
@@ -1087,7 +1185,11 @@ impl CatCup {
                         for index in 0..self.media.len() {
                             let name = self.media[index].name.clone();
                             let selected = self.selected_media == Some(index);
-                            let response = ui.selectable_label(selected, format!("🎞  {name}"));
+                            let icon = match self.media[index].kind {
+                                MediaAssetKind::Video => "🎞",
+                                MediaAssetKind::Audio => "♫",
+                            };
+                            let response = ui.selectable_label(selected, format!("{icon}  {name}"));
                             if response.clicked() {
                                 self.selected_media = Some(index);
                             }
@@ -1150,10 +1252,24 @@ impl CatCup {
                     );
 
                     ui.separator();
+                    ui.label(RichText::new("Playback").color(CYAN).strong());
+                    ui.add(egui::Slider::new(&mut clip.speed, 0.25..=4.0).text("Speed").suffix("×"));
+                    ui.add(egui::Slider::new(&mut clip.volume, 0.0..=1.0).text("Volume"));
+                    ui.checkbox(&mut clip.muted, "Mute this clip");
+                    ui.separator();
                     ui.label(RichText::new(format!("Segment length: {}", format_time(clip.duration_ms())))
                         .size(11.0).color(GREEN).strong());
-                    ui.label(RichText::new("Draft trim values only. Media duration validation and rendering are not connected yet.")
+                    ui.label(RichText::new("Speed and volume affect source preview. Final composition/export will use the render engine when connected.")
                         .size(10.0).color(MUTED));
+                }
+                if let Some(index) = self.selected_clip {
+                    if let (Some(clip), Some(player)) = (self.clips.get(index), self.player.as_ref()) {
+                        if self.player_asset_index == Some(clip.asset_index) {
+                            player.set_speed(clip.speed as f64);
+                            player.set_volume(clip.volume);
+                            player.set_muted(clip.muted);
+                        }
+                    }
                 }
             });
     }
@@ -1312,7 +1428,8 @@ impl CatCup {
                                 Vec2::new(52.0, 46.0),
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    ui.label(RichText::new(track_name).strong().color(if track_index == 2 { GREEN } else { CYAN }));
+                                    let audio_lane = track_name.starts_with('A');
+                                    ui.label(RichText::new(track_name).strong().color(if audio_lane { GREEN } else { CYAN }));
                                 }
                             );
 
@@ -1330,7 +1447,9 @@ impl CatCup {
                                     egui::pos2(x, lane.top() + 4.0),
                                     Vec2::new(width, 34.0),
                                 );
-                                let color = if self.selected_clip == Some(clip_index) { PURPLE } else if track_index == 2 { Color32::from_rgb(49, 112, 91) } else { Color32::from_rgb(48, 82, 125) };
+                                let is_audio_asset = self.media.get(clip.asset_index)
+                                    .map(|asset| asset.kind == MediaAssetKind::Audio).unwrap_or(false);
+                                let color = if self.selected_clip == Some(clip_index) { PURPLE } else if is_audio_asset { Color32::from_rgb(49, 112, 91) } else { Color32::from_rgb(48, 82, 125) };
                                 ui.painter().rect_filled(clip_rect, 5.0, color);
                                 let label = self.media.get(clip.asset_index)
                                     .map(|asset| asset.name.clone())
@@ -1456,6 +1575,9 @@ fn copy_media_to_storage(source: &std::path::Path, storage_dir: &std::path::Path
     std::fs::copy(source, &destination).map_err(|error| error.to_string())?;
     Ok(destination)
 }
+
+fn default_speed() -> f32 { 1.0 }
+fn default_volume() -> f32 { 1.0 }
 
 fn safe_file_stem(value: &str) -> String {
     let cleaned: String = value.chars()
