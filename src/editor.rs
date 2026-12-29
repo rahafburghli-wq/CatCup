@@ -51,6 +51,15 @@ struct ImportedMedia {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+struct TransformKeyframe {
+    time_ms: u64,
+    position_x: f32,
+    position_y: f32,
+    scale: f32,
+    opacity: f32,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct TimelineClip {
     asset_index: usize,
     track_index: usize,
@@ -87,6 +96,8 @@ struct TimelineClip {
     position_y: f32,
     #[serde(default = "default_opacity")]
     opacity: f32,
+    #[serde(default)]
+    keyframes: Vec<TransformKeyframe>,
 }
 
 impl TimelineClip {
@@ -96,6 +107,39 @@ impl TimelineClip {
 
     fn timeline_end_ms(&self) -> u64 {
         self.timeline_start_ms.saturating_add(self.duration_ms())
+    }
+
+    fn transform_at(&self, time_ms: u64) -> (f32, f32, f32, f32) {
+        if self.keyframes.is_empty() {
+            return (self.position_x, self.position_y, self.scale, self.opacity);
+        }
+        let mut frames = self.keyframes.iter().collect::<Vec<_>>();
+        frames.sort_by_key(|frame| frame.time_ms);
+        let Some(first) = frames.first() else {
+            return (self.position_x, self.position_y, self.scale, self.opacity);
+        };
+        if time_ms <= first.time_ms {
+            return (first.position_x, first.position_y, first.scale, first.opacity);
+        }
+        let Some(last) = frames.last() else { unreachable!() };
+        if time_ms >= last.time_ms {
+            return (last.position_x, last.position_y, last.scale, last.opacity);
+        }
+        for pair in frames.windows(2) {
+            let left = pair[0];
+            let right = pair[1];
+            if time_ms >= left.time_ms && time_ms <= right.time_ms {
+                let span = right.time_ms.saturating_sub(left.time_ms).max(1) as f32;
+                let t = (time_ms.saturating_sub(left.time_ms) as f32 / span).clamp(0.0, 1.0);
+                return (
+                    lerp(left.position_x, right.position_x, t),
+                    lerp(left.position_y, right.position_y, t),
+                    lerp(left.scale, right.scale, t),
+                    lerp(left.opacity, right.opacity, t),
+                );
+            }
+        }
+        (last.position_x, last.position_y, last.scale, last.opacity)
     }
 }
 
@@ -919,6 +963,7 @@ impl CatCup {
             position_x: 0.0,
             position_y: 0.0,
             opacity: 1.0,
+            keyframes: Vec::new(),
         });
         self.selected_clip = Some(self.clips.len() - 1);
         self.playhead_ms = start;
@@ -989,6 +1034,15 @@ impl CatCup {
             position_x: original.position_x,
             position_y: original.position_y,
             opacity: original.opacity,
+            keyframes: original.keyframes.iter()
+                .filter(|frame| frame.time_ms >= self.playhead_ms.saturating_sub(original.timeline_start_ms))
+                .map(|frame| TransformKeyframe {
+                    time_ms: frame.time_ms.saturating_sub(self.playhead_ms.saturating_sub(original.timeline_start_ms)),
+                    position_x: frame.position_x,
+                    position_y: frame.position_y,
+                    scale: frame.scale,
+                    opacity: frame.opacity,
+                }).collect(),
         };
         self.clips.insert(index + 1, right);
         self.selected_clip = Some(index + 1);
@@ -1307,31 +1361,35 @@ impl CatCup {
                 ui.label(RichText::new(name).strong().color(TEXT));
                 ui.separator();
 
+                let undo_before_inspector = self.snapshot();
+                let clip_local_playhead_ms = self.playhead_ms.saturating_sub(
+                    self.clips.get(index).map(|clip| clip.timeline_start_ms).unwrap_or(0)
+                );
                 let mut preview_effect_changed = false;
                 if let Some(clip) = self.selected_clip_mut() {
                     ui.label(RichText::new("Source trim").color(CYAN).strong());
                     let max_in = clip.trim_out_ms.saturating_sub(MIN_CLIP_MS).min(MAX_TRIM_MS);
                     let in_range = 0..=max_in;
                     ui.label(RichText::new(format!("In   {}", format_time(clip.trim_in_ms))).size(11.0).color(MUTED));
-                    ui.add(egui::Slider::new(&mut clip.trim_in_ms, in_range).show_value(false));
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.trim_in_ms, in_range).show_value(false)).changed();
 
                     let min_out = clip.trim_in_ms.saturating_add(MIN_CLIP_MS).min(MAX_TRIM_MS);
                     ui.label(RichText::new(format!("Out  {}", format_time(clip.trim_out_ms))).size(11.0).color(MUTED));
-                    ui.add(egui::Slider::new(&mut clip.trim_out_ms, min_out..=MAX_TRIM_MS).show_value(false));
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.trim_out_ms, min_out..=MAX_TRIM_MS).show_value(false)).changed();
 
                     ui.separator();
                     ui.label(RichText::new("Timeline position").color(CYAN).strong());
                     ui.label(RichText::new(format_time(clip.timeline_start_ms)).size(11.0).color(MUTED));
-                    ui.add(
+                    preview_effect_changed |= ui.add(
                         egui::Slider::new(&mut clip.timeline_start_ms, 0..=300_000)
                             .show_value(false)
-                    );
+                    ).changed();
 
                     ui.separator();
                     ui.label(RichText::new("Playback").color(CYAN).strong());
-                    ui.add(egui::Slider::new(&mut clip.speed, 0.25..=4.0).text("Speed").suffix("×"));
-                    ui.add(egui::Slider::new(&mut clip.volume, 0.0..=1.0).text("Volume"));
-                    ui.checkbox(&mut clip.muted, "Mute this clip");
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.speed, 0.25..=4.0).text("Speed").suffix("×")).changed();
+                    preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.volume, 0.0..=1.0).text("Volume")).changed();
+                    preview_effect_changed |= ui.checkbox(&mut clip.muted, "Mute this clip").changed();
 
                     ui.separator();
                     ui.label(RichText::new("Color grading").color(CYAN).strong());
@@ -1356,6 +1414,25 @@ impl CatCup {
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.position_x, -0.5..=0.5).text("Position X")).changed();
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.position_y, -0.5..=0.5).text("Position Y")).changed();
                     preview_effect_changed |= ui.add(egui::Slider::new(&mut clip.opacity, 0.0..=1.0).text("Opacity")).changed();
+                    ui.label(RichText::new("Animation keyframes").color(CYAN).strong());
+                    if ui.button("＋ Add / update keyframe here").clicked() {
+                        let frame = TransformKeyframe {
+                            time_ms: clip_local_playhead_ms,
+                            position_x: clip.position_x,
+                            position_y: clip.position_y,
+                            scale: clip.scale,
+                            opacity: clip.opacity,
+                        };
+                        if let Some(existing) = clip.keyframes.iter_mut().find(|frame| frame.time_ms == clip_local_playhead_ms) {
+                            *existing = frame;
+                        } else {
+                            clip.keyframes.push(frame);
+                            clip.keyframes.sort_by_key(|frame| frame.time_ms);
+                        }
+                        preview_effect_changed = true;
+                    }
+                    ui.label(RichText::new(format!("{} keyframe(s) • animated position / scale / opacity", clip.keyframes.len()))
+                        .size(10.0).color(MUTED));
 
                     ui.separator();
                     ui.label(RichText::new(format!("Segment length: {}", format_time(clip.duration_ms())))
@@ -1364,6 +1441,7 @@ impl CatCup {
                         .size(10.0).color(MUTED));
                 }
                 if preview_effect_changed {
+                    self.push_undo_snapshot(undo_before_inspector);
                     self.last_preview_pts = None;
                 }
                 if let Some(index) = self.selected_clip {
@@ -1402,8 +1480,8 @@ impl CatCup {
 
             if let Some(texture) = self.preview_texture.as_ref() {
                 let transform = self.selected_clip.and_then(|index| self.clips.get(index))
-                    .map(|clip| (clip.scale, clip.position_x, clip.position_y, clip.opacity))
-                    .unwrap_or((1.0, 0.0, 0.0, 1.0));
+                    .map(|clip| clip.transform_at(self.playhead_ms.saturating_sub(clip.timeline_start_ms)))
+                    .unwrap_or((0.0, 0.0, 1.0, 1.0));
                 let image_size = rect.size() * transform.0.clamp(0.25, 2.0);
                 let image_center = rect.center() + Vec2::new(
                     transform.1 * rect.width(),
@@ -1725,6 +1803,7 @@ fn default_saturation() -> f32 { 1.0 }
 fn default_overlay_size() -> f32 { 32.0 }
 fn default_scale() -> f32 { 1.0 }
 fn default_opacity() -> f32 { 1.0 }
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
 fn safe_file_stem(value: &str) -> String {
     let cleaned: String = value.chars()
