@@ -40,6 +40,20 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
           echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
+      - name: Create temporary CI signing key
+        shell: bash
+        run: |
+          PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/catcup-release.keystore" \
+            -storepass "$PASS" \
+            -keypass "$PASS" \
+            -alias catcup-ci \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=CatCup CI, OU=Development, O=CatCup, C=US"
+          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/catcup-release.keystore" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --locked
 
